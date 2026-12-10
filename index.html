@@ -22,6 +22,7 @@
   <button class="tab" data-tab="ausgaben" role="tab">Ausgaben</button>
   <button class="tab" data-tab="monat" role="tab">Monatsübersicht</button>
   <button class="tab" data-tab="export" role="tab">Export / Backup</button>
+  <button class="tab" data-tab="abschluss" role="tab">Abschluss / Dokumente</button>
 </nav>
 
 <main>
@@ -147,6 +148,60 @@
     <p class="msg" id="export-msg"></p>
   </section>
 </main>
+
+  <!-- ABSCHLUSS / DOKUMENTE -->
+  <section id="tab-abschluss" class="panel" hidden>
+    <div class="no-print">
+      <h2>Abschluss / Dokumente</h2>
+      <div class="grid">
+        <label>Dokument
+          <select id="dok-art">
+            <option value="ustva">Umsatzsteuer-Voranmeldung (Werte für ELSTER)</option>
+            <option value="euer">Einnahmenüberschussrechnung (EÜR)</option>
+          </select>
+        </label>
+        <label>Jahr
+          <select id="dok-jahr"></select>
+        </label>
+        <label id="dok-zeitraum-wrap">Zeitraum
+          <select id="dok-zeitraum">
+            <optgroup label="Monat">
+              <option value="m1">Januar</option><option value="m2">Februar</option><option value="m3">März</option>
+              <option value="m4">April</option><option value="m5">Mai</option><option value="m6">Juni</option>
+              <option value="m7">Juli</option><option value="m8">August</option><option value="m9">September</option>
+              <option value="m10">Oktober</option><option value="m11">November</option><option value="m12">Dezember</option>
+            </optgroup>
+            <optgroup label="Quartal">
+              <option value="q1">1. Quartal</option><option value="q2">2. Quartal</option>
+              <option value="q3">3. Quartal</option><option value="q4">4. Quartal</option>
+            </optgroup>
+          </select>
+        </label>
+        <label id="dok-gez-wrap">Gezahlte USt an das Finanzamt im Jahr (€, optional)
+          <input type="text" inputmode="decimal" id="dok-gez" placeholder="0,00">
+        </label>
+      </div>
+
+      <h3>Einstellungen / Kopf des Dokuments</h3>
+      <div class="grid">
+        <label>Name / Firma (frei, wird nur lokal gespeichert)
+          <input type="text" id="set-firma" placeholder="optional">
+        </label>
+        <label>Steuernummer (wird nur lokal gespeichert)
+          <input type="text" id="set-stnr" placeholder="optional">
+        </label>
+        <label class="check">
+          <input type="checkbox" id="set-klein"> Kleinunternehmer (§ 19 UStG) – ohne Umsatzsteuer, EÜR mit Bruttobeträgen
+        </label>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" id="btn-print">Als PDF drucken</button>
+        <button type="button" id="btn-dok-csv">CSV dieses Dokuments</button>
+      </div>
+    </div>
+
+    <div id="dokument" class="dokument"></div>
+  </section>
 
 <footer>
   Hilfswerkzeug – ersetzt keine Steuerberatung, kein TSE-Kassensystem und keine GoBD-konforme Buchhaltung.

@@ -1,4 +1,4 @@
-const CACHE = 'hofladen-buch-v1';
+const CACHE = 'hofladen-buch-v2';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.json',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-192-maskable.png', './icons/icon-512-maskable.png'];
 self.addEventListener('install', e => {

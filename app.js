@@ -101,7 +101,130 @@
     };
   }
 
-  const Logic = { parseNum, splitVat, einCalc, ausCalc, monthSummary, toCSV, validData, beispielDaten, r2 };
+
+  // ---------- Abschluss / Dokumente (Logik) ----------
+  const KATS = ['Ware', 'Verpackung', 'Miete', 'Kraftstoff', 'Sonstiges'];
+  // Zeitraum: art 'monat' (wert 1-12) | 'quartal' (wert 1-4) | 'jahr'
+  function periodInfo(jahr, art, wert) {
+    jahr = String(jahr);
+    let von, bis, label;
+    if (art === 'quartal') {
+      const q = +wert || 1; von = (q - 1) * 3 + 1; bis = von + 2;
+      label = q + '. Quartal ' + jahr;
+    } else if (art === 'jahr') {
+      von = 1; bis = 12; label = 'Jahr ' + jahr;
+    } else {
+      von = bis = +wert || 1;
+      label = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'][von - 1] + ' ' + jahr;
+    }
+    const inP = d => typeof d === 'string' && d.slice(0, 4) === jahr && +d.slice(5, 7) >= von && +d.slice(5, 7) <= bis;
+    return { jahr, von, bis, label, inP };
+  }
+  const exactNet = (brutto, satz) => satz > 0 ? (brutto || 0) / (1 + satz / 100) : (brutto || 0);
+  // Bemessungsgrundlage in vollen Euro (Cent weglassen); negative Beträge Richtung null
+  const volleEuro = n => Math.trunc((n || 0) + (n >= 0 ? 1e-9 : -1e-9));
+
+  function summen(data, inP) {
+    const s = { b7: 0, b19: 0, n7: 0, n19: 0, einBrutto: 0, ausBrutto: 0, vorsteuer: 0, kat: {}, beispiel: false };
+    data.einnahmen.filter(e => inP(e.datum)).forEach(e => {
+      s.b7 += e.b7 || 0; s.b19 += e.b19 || 0;
+      s.n7 += exactNet(e.b7, 7); s.n19 += exactNet(e.b19, 19);
+      if (e.beispiel) s.beispiel = true;
+    });
+    s.einBrutto = s.b7 + s.b19;
+    data.ausgaben.filter(a => inP(a.datum)).forEach(a => {
+      const b = a.brutto || 0, satz = +a.satz || 0;
+      const netto = exactNet(b, satz);
+      s.ausBrutto += b; s.vorsteuer += b - netto;
+      const k = KATS.includes(a.kategorie) ? a.kategorie : 'Sonstiges';
+      if (!s.kat[k]) s.kat[k] = { brutto: 0, netto: 0 };
+      s.kat[k].brutto += b; s.kat[k].netto += netto;
+      if (a.beispiel) s.beispiel = true;
+    });
+    s.ust7 = s.b7 - s.n7; s.ust19 = s.b19 - s.n19;
+    return s;
+  }
+
+  function ustva(data, jahr, art, wert, klein) {
+    const p = periodInfo(jahr, art, wert);
+    const s = summen(data, p.inP);
+    const g81 = volleEuro(s.n19), g86 = volleEuro(s.n7);
+    const st81 = r2(g81 * 0.19), st86 = r2(g86 * 0.07);
+    const kz66 = r2(s.vorsteuer);
+    const kz83 = r2(st81 + st86 - kz66);
+    return { zeitraum: p.label, klein: !!klein, beispiel: s.beispiel,
+      kz81: g81, st81, kz86: g86, st86,
+      ustSumme: r2(st81 + st86), kz66, kz83,
+      netto19genau: r2(s.n19), netto7genau: r2(s.n7) };
+  }
+
+  function euer(data, jahr, gezUst, klein) {
+    const p = periodInfo(jahr, 'jahr');
+    const s = summen(data, p.inP);
+    klein = !!klein;
+    const r = { jahr: String(jahr), klein, beispiel: s.beispiel, kat: [] };
+    if (klein) {
+      r.einnahmen = [{ t: 'Betriebseinnahmen (brutto, Kleinunternehmer)', v: r2(s.einBrutto) }];
+      KATS.forEach(k => { if (s.kat[k]) r.kat.push({ t: k, v: r2(s.kat[k].brutto) }); });
+      r.summeEinnahmen = r2(s.einBrutto);
+      r.summeAusgaben = r2(s.ausBrutto);
+    } else {
+      const n7 = r2(s.n7), n19 = r2(s.n19), ust = r2(s.ust7 + s.ust19), vst = r2(s.vorsteuer);
+      r.einnahmen = [
+        { t: 'Umsatzerlöse mit 7 % USt (netto)', v: n7 },
+        { t: 'Umsatzerlöse mit 19 % USt (netto)', v: n19 },
+        { t: 'Vereinnahmte Umsatzsteuer', v: ust }
+      ];
+      KATS.forEach(k => { if (s.kat[k]) r.kat.push({ t: k, v: r2(s.kat[k].netto) }); });
+      const gez = (gezUst == null || gezUst === '' || isNaN(gezUst)) ? 0 : r2(gezUst);
+      r.vorsteuer = vst; r.gezUst = gez;
+      r.summeEinnahmen = r2(n7 + n19 + ust);
+      r.summeAusgaben = r2(r.kat.reduce((a, k) => a + k.v, 0) + vst + gez);
+    }
+    r.gewinn = r2(r.summeEinnahmen - r.summeAusgaben);
+    return r;
+  }
+
+  const DOK_FUSS = 'Erstellt mit Hofladen-Buch – Hilfswerkzeug, keine Steuerberatung. Angaben vor Abgabe prüfen.';
+  function kopfRows(titel, zeitraum, kopf, erstellt) {
+    return [[titel], ['Zeitraum', zeitraum], ['Name / Firma', (kopf && kopf.firma) || ''], ['Steuernummer', (kopf && kopf.stnr) || ''],
+      ['Erstellt am', erstellt || ''], []];
+  }
+  function ustvaCSV(u, kopf, erstellt) {
+    const rows = kopfRows('Umsatzsteuer-Voranmeldung – Werte für ELSTER (Übersicht)', u.zeitraum, kopf, erstellt);
+    rows.push(['Kennzahl', 'Bezeichnung', 'Bemessungsgrundlage (volle Euro)', 'Steuer (EUR)']);
+    rows.push(['81', 'Steuerpflichtige Umsätze zum Steuersatz von 19 %', String(u.kz81), csvNum(u.st81)]);
+    rows.push(['86', 'Steuerpflichtige Umsätze zum Steuersatz von 7 %', String(u.kz86), csvNum(u.st86)]);
+    rows.push(['', 'Umsatzsteuer gesamt', '', csvNum(u.ustSumme)]);
+    rows.push(['66', 'Vorsteuerbeträge aus Rechnungen von anderen Unternehmern', '', csvNum(u.kz66)]);
+    rows.push(['83', u.kz83 >= 0 ? 'Verbleibende Umsatzsteuer-Vorauszahlung' : 'Verbleibender Überschuss (Erstattung)', '', csvNum(u.kz83)]);
+    if (u.beispiel) rows.push([], ['HINWEIS', 'Enthält Beispieldaten']);
+    rows.push([], [DOK_FUSS]);
+    return '\uFEFF' + rows.map(r => r.map(csvTxt).join(';')).join('\r\n') + '\r\n';
+  }
+  function euerCSV(e, kopf, erstellt) {
+    const rows = kopfRows('Einnahmenüberschussrechnung ' + e.jahr + ' (Übersicht, angelehnt an Anlage EÜR)', 'Jahr ' + e.jahr, kopf, erstellt);
+    rows.push(['Position', 'Betrag (EUR)']);
+    rows.push(['Betriebseinnahmen']);
+    e.einnahmen.forEach(x => rows.push([x.t, csvNum(x.v)]));
+    rows.push(['Summe Betriebseinnahmen', csvNum(e.summeEinnahmen)]);
+    rows.push([]);
+    rows.push([e.klein ? 'Betriebsausgaben (brutto)' : 'Betriebsausgaben (netto)']);
+    e.kat.forEach(x => rows.push([x.t, csvNum(x.v)]));
+    if (!e.klein) {
+      rows.push(['Gezahlte Vorsteuerbeträge', csvNum(e.vorsteuer)]);
+      rows.push(['An das Finanzamt gezahlte Umsatzsteuer (manuell)', csvNum(e.gezUst)]);
+    }
+    rows.push(['Summe Betriebsausgaben', csvNum(e.summeAusgaben)]);
+    rows.push([]);
+    rows.push([e.gewinn >= 0 ? 'Gewinn' : 'Verlust', csvNum(e.gewinn)]);
+    if (e.beispiel) rows.push([], ['HINWEIS', 'Enthält Beispieldaten']);
+    rows.push([], [DOK_FUSS]);
+    return '\uFEFF' + rows.map(r => r.map(csvTxt).join(';')).join('\r\n') + '\r\n';
+  }
+
+  const Logic = { parseNum, splitVat, einCalc, ausCalc, monthSummary, toCSV, validData, beispielDaten, r2,
+    periodInfo, ustva, euer, ustvaCSV, euerCSV, volleEuro, DOK_FUSS };
   if (typeof module !== 'undefined' && module.exports) module.exports = Logic;
   if (typeof document === 'undefined') return;
 
@@ -113,8 +236,8 @@
 
   let data = load();
   function load() {
-    try { const o = JSON.parse(localStorage.getItem(KEY)); if (validData(o)) return o; } catch (e) {}
-    return { version: 1, einnahmen: [], ausgaben: [] };
+    try { const o = JSON.parse(localStorage.getItem(KEY)); if (validData(o)) { if (!o.settings) o.settings = {}; return o; } } catch (e) {}
+    return { version: 1, einnahmen: [], ausgaben: [], settings: {} };
   }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { alert('Speichern nicht möglich: ' + e.message); } }
 
@@ -319,7 +442,8 @@
         const o = JSON.parse(rd.result);
         if (!validData(o)) throw new Error('Format');
         if (!confirm('Aktuelle Daten auf diesem Gerät durch das Backup ersetzen?')) return;
-        data = { version: 1, einnahmen: o.einnahmen, ausgaben: o.ausgaben };
+        data = { version: 1, einnahmen: o.einnahmen, ausgaben: o.ausgaben, settings: (o.settings && typeof o.settings === 'object') ? o.settings : {} };
+        fillSettings();
         save(); renderAll(); msg('Backup geladen.');
       } catch (e) { alert('Diese Datei ist kein gültiges Backup.'); }
       ev.target.value = '';
@@ -337,10 +461,125 @@
   });
   $('btn-clear').addEventListener('click', () => {
     if (!confirm('Wirklich ALLE Daten auf diesem Gerät löschen? Vorher ggf. ein Backup speichern.')) return;
-    data = { version: 1, einnahmen: [], ausgaben: [] }; save(); renderAll(); msg('Alle Daten gelöscht.');
+    data = { version: 1, einnahmen: [], ausgaben: [], settings: data.settings || {} }; save(); renderAll(); msg('Alle Daten gelöscht.');
   });
 
-  function renderAll() { renderEin(); renderAus(); renderMonat(); }
+
+  // ----- Abschluss / Dokumente -----
+  const heuteDe = () => deDate(today());
+  function settings() { if (!data.settings) data.settings = {}; return data.settings; }
+  function jahreListe() {
+    const ys = new Set([String(new Date().getFullYear())]);
+    data.einnahmen.concat(data.ausgaben).forEach(x => { if (x.datum) ys.add(x.datum.slice(0, 4)); });
+    return Array.from(ys).sort();
+  }
+  function fillJahre() {
+    const sel = $('dok-jahr'), cur = sel.value;
+    const ys = jahreListe();
+    if (sel.options.length === ys.length && ys.every((y, i) => sel.options[i].value === y)) return;
+    sel.innerHTML = ys.map(y => '<option value="' + y + '">' + y + '</option>').join('');
+    sel.value = ys.includes(cur) ? cur : String(new Date().getFullYear());
+    if (!sel.value) sel.value = ys[ys.length - 1];
+  }
+  function fillSettings() {
+    const st = settings();
+    $('set-firma').value = st.firma || '';
+    $('set-stnr').value = st.stnr || '';
+    $('set-klein').checked = !!st.klein;
+  }
+  function dokAuswahl() {
+    const z = $('dok-zeitraum').value || 'm1';
+    return { dok: $('dok-art').value, jahr: $('dok-jahr').value, art: z[0] === 'q' ? 'quartal' : 'monat', wert: +z.slice(1) };
+  }
+  let dokCSV = '', dokName = '';
+  const eurK = n => new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n || 0) + ' €';
+  const vollK = n => new Intl.NumberFormat('de-DE').format(n || 0) + ' €';
+
+  function dokKopfHtml(titel, zeitraum) {
+    const st = settings();
+    return '<h2>' + esc(titel) + '</h2><div class="dok-kopf">' +
+      '<div><span>Zeitraum:</span> <b>' + esc(zeitraum) + '</b></div>' +
+      '<div><span>Erstellt am:</span> <b>' + heuteDe() + '</b></div>' +
+      '<div><span>Name / Firma:</span> <b>' + (st.firma ? esc(st.firma) : '______________________') + '</b></div>' +
+      '<div><span>Steuernummer:</span> <b>' + (st.stnr ? esc(st.stnr) : '______________________') + '</b></div></div>';
+  }
+  const dokFussHtml = () => '<div class="dok-fuss">' + esc(Logic.DOK_FUSS) + '</div>';
+  const bspHtml = b => b ? '<div class="bsp-banner">Enthält Beispieldaten (frei erfunden)</div>' : '';
+
+  function renderAbschluss() {
+    fillJahre();
+    const st = settings(), a = dokAuswahl(), klein = !!st.klein;
+    const euerModus = a.dok === 'euer';
+    $('dok-zeitraum-wrap').hidden = euerModus;
+    $('dok-gez-wrap').hidden = !euerModus || klein;
+    const box = $('dokument');
+    let html = '';
+    if (!euerModus) {
+      if (klein) {
+        html = dokKopfHtml('Umsatzsteuer-Voranmeldung', periodInfo(a.jahr, a.art, a.wert).label) +
+          '<p>Kleinunternehmer nach § 19 UStG ist eingestellt: Es wird keine Umsatzsteuer-Voranmeldung erstellt. (Ausnahmen, z. B. bei innergemeinschaftlichem Erwerb, bitte gesondert prüfen.)</p>' + dokFussHtml();
+        dokCSV = ''; $('btn-dok-csv').disabled = true;
+      } else {
+        const u = ustva(data, a.jahr, a.art, a.wert, false);
+        html = dokKopfHtml('Umsatzsteuer-Voranmeldung – Werte für ELSTER', u.zeitraum) + bspHtml(u.beispiel) +
+          '<div class="tablewrap"><table class="dok-tbl"><thead><tr><th>Kz</th><th class="l">Bezeichnung</th><th>Bemessungsgrundlage<br>(volle Euro)</th><th>Steuer</th></tr></thead><tbody>' +
+          '<tr><td><b>81</b></td><td class="l">Steuerpflichtige Umsätze zum Steuersatz von 19 %</td><td>' + vollK(u.kz81) + '</td><td>' + eurK(u.st81) + '</td></tr>' +
+          '<tr><td><b>86</b></td><td class="l">Steuerpflichtige Umsätze zum Steuersatz von 7 %</td><td>' + vollK(u.kz86) + '</td><td>' + eurK(u.st86) + '</td></tr>' +
+          '<tr class="sum"><td></td><td class="l">Umsatzsteuer gesamt</td><td></td><td>' + eurK(u.ustSumme) + '</td></tr>' +
+          '<tr><td><b>66</b></td><td class="l">Vorsteuerbeträge aus Rechnungen von anderen Unternehmern</td><td></td><td>' + eurK(u.kz66) + '</td></tr>' +
+          '<tr class="sum"><td><b>83</b></td><td class="l">' + (u.kz83 >= 0 ? 'Verbleibende Umsatzsteuer-Vorauszahlung' : 'Verbleibender Überschuss (Erstattung)') + '</td><td></td><td>' + eurK(Math.abs(u.kz83)) + (u.kz83 < 0 ? ' (Erstattung)' : '') + '</td></tr>' +
+          '</tbody></table></div>' +
+          '<p class="dok-hinweis">Bemessungsgrundlagen sind wie in der Voranmeldung auf volle Euro abgerundet (netto genau: 19 % ' + eurK(u.netto19genau) + ', 7 % ' + eurK(u.netto7genau) + '); die Steuer wird daraus mit Cent berechnet. ' +
+          'Die Kennzahlen (Kz) können sich je Jahr ändern – bitte mit dem aktuellen Formular in ELSTER vergleichen. Nur Umsätze und Vorsteuer aus den hier erfassten Einträgen.</p>' + dokFussHtml();
+        dokCSV = ustvaCSV(u, st, heuteDe()); $('btn-dok-csv').disabled = false;
+        dokName = 'ust-voranmeldung_' + a.jahr + '_' + a.art + a.wert + '.csv';
+      }
+    } else {
+      let gez = st.gezUst && st.gezUst[a.jahr];
+      gez = (gez == null || gez === '') ? null : +gez;
+      const e = euer(data, a.jahr, gez, klein);
+      const row = (t, v, cls) => '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="l">' + esc(t) + '</td><td>' + eurK(v) + '</td></tr>';
+      html = dokKopfHtml('Einnahmenüberschussrechnung ' + a.jahr, 'Jahr ' + a.jahr) + bspHtml(e.beispiel) +
+        '<p class="dok-hinweis">Übersicht, angelehnt an die Anlage EÜR – kein amtliches Formular.</p>' +
+        '<div class="tablewrap"><table class="dok-tbl"><thead><tr><th class="l">Position</th><th>Betrag</th></tr></thead><tbody>' +
+        '<tr class="grp"><td class="l">Betriebseinnahmen</td><td></td></tr>' +
+        e.einnahmen.map(x => row(x.t, x.v)).join('') +
+        row('Summe Betriebseinnahmen', e.summeEinnahmen, 'sum') +
+        '<tr class="grp"><td class="l">' + (klein ? 'Betriebsausgaben (brutto)' : 'Betriebsausgaben (netto)') + '</td><td></td></tr>' +
+        (e.kat.length ? e.kat.map(x => row(x.t, x.v)).join('') : row('– keine Ausgaben erfasst –', 0)) +
+        (klein ? '' : row('Gezahlte Vorsteuerbeträge', e.vorsteuer) + row('An das Finanzamt gezahlte Umsatzsteuer (manuell eingetragen)', e.gezUst)) +
+        row('Summe Betriebsausgaben', e.summeAusgaben, 'sum') +
+        row(e.gewinn >= 0 ? 'Gewinn' : 'Verlust', e.gewinn, 'sum') +
+        '</tbody></table></div>' +
+        '<p class="dok-hinweis">' + (klein ? 'Kleinunternehmer (§ 19 UStG): alle Beträge brutto, keine Umsatzsteuer.' :
+          'Berechnung nach vereinnahmten/verausgabten Beträgen (Zufluss-Abfluss). Nicht enthalten: Abschreibungen (AfA), Privatentnahmen und alles, was hier nicht erfasst wurde.') + '</p>' + dokFussHtml();
+      dokCSV = euerCSV(e, st, heuteDe()); $('btn-dok-csv').disabled = false;
+      dokName = 'euer_' + a.jahr + '.csv';
+    }
+    box.innerHTML = html;
+  }
+
+  ['dok-art', 'dok-jahr', 'dok-zeitraum'].forEach(id => $(id).addEventListener('change', renderAbschluss));
+  $('set-firma').addEventListener('input', () => { settings().firma = $('set-firma').value.trim(); save(); renderAbschluss(); });
+  $('set-stnr').addEventListener('input', () => { settings().stnr = $('set-stnr').value.trim(); save(); renderAbschluss(); });
+  $('set-klein').addEventListener('change', () => { settings().klein = $('set-klein').checked; save(); renderAbschluss(); });
+  $('dok-gez').addEventListener('input', () => {
+    const st = settings(); if (!st.gezUst) st.gezUst = {};
+    const v = parseNum($('dok-gez').value);
+    st.gezUst[$('dok-jahr').value] = $('dok-gez').value.trim() === '' || isNaN(v) ? '' : v;
+    save(); renderAbschluss();
+  });
+  $('dok-jahr').addEventListener('change', () => {
+    const st = settings(), g = st.gezUst && st.gezUst[$('dok-jahr').value];
+    $('dok-gez').value = (g == null || g === '') ? '' : String(g).replace('.', ',');
+  });
+  $('btn-print').addEventListener('click', () => window.print());
+  $('btn-dok-csv').addEventListener('click', () => { if (dokCSV) download(dokName, dokCSV, 'text/csv;charset=utf-8'); });
+
+  function renderAll() { renderEin(); renderAus(); renderMonat(); renderAbschluss(); }
+  fillSettings();
+  $('dok-zeitraum').value = 'm' + (new Date().getMonth() + 1);
+  (function () { const g = settings().gezUst && settings().gezUst[$('dok-jahr').value || String(new Date().getFullYear())]; if (g) $('dok-gez').value = String(g).replace('.', ','); })();
   previewEin(); previewAus(); renderAll();
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
