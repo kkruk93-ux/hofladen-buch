@@ -223,8 +223,121 @@
     return '\uFEFF' + rows.map(r => r.map(csvTxt).join(';')).join('\r\n') + '\r\n';
   }
 
+
+  // ---------- DATEV-Export (EXTF Buchungsstapel) ----------
+  const DATEV_COLS = 'Umsatz (ohne Soll/Haben-Kz);Soll/Haben-Kennzeichen;WKZ Umsatz;Kurs;Basis-Umsatz;WKZ Basis-Umsatz;Konto;Gegenkonto (ohne BU-Schlüssel);BU-Schlüssel;Belegdatum;Belegfeld 1;Belegfeld 2;Skonto;Buchungstext;Postensperre;Diverse Adressnummer;Geschäftspartnerbank;Sachverhalt;Zinssperre;Beleglink;Beleginfo - Art 1;Beleginfo - Inhalt 1;Beleginfo - Art 2;Beleginfo - Inhalt 2;Beleginfo - Art 3;Beleginfo - Inhalt 3;Beleginfo - Art 4;Beleginfo - Inhalt 4;Beleginfo - Art 5;Beleginfo - Inhalt 5;Beleginfo - Art 6;Beleginfo - Inhalt 6;Beleginfo - Art 7;Beleginfo - Inhalt 7;Beleginfo - Art 8;Beleginfo - Inhalt 8;KOST1 - Kostenstelle;KOST2 - Kostenstelle;Kost-Menge;EU-Land u. UStID (Bestimmung);EU-Steuersatz (Bestimmung);Abw. Versteuerungsart;Sachverhalt L+L;Funktionsergänzung L+L;BU 49 Hauptfunktionstyp;BU 49 Hauptfunktionsnummer;BU 49 Funktionsergänzung;Zusatzinformation - Art 1;Zusatzinformation- Inhalt 1;Zusatzinformation - Art 2;Zusatzinformation- Inhalt 2;Zusatzinformation - Art 3;Zusatzinformation- Inhalt 3;Zusatzinformation - Art 4;Zusatzinformation- Inhalt 4;Zusatzinformation - Art 5;Zusatzinformation- Inhalt 5;Zusatzinformation - Art 6;Zusatzinformation- Inhalt 6;Zusatzinformation - Art 7;Zusatzinformation- Inhalt 7;Zusatzinformation - Art 8;Zusatzinformation- Inhalt 8;Zusatzinformation - Art 9;Zusatzinformation- Inhalt 9;Zusatzinformation - Art 10;Zusatzinformation- Inhalt 10;Zusatzinformation - Art 11;Zusatzinformation- Inhalt 11;Zusatzinformation - Art 12;Zusatzinformation- Inhalt 12;Zusatzinformation - Art 13;Zusatzinformation- Inhalt 13;Zusatzinformation - Art 14;Zusatzinformation- Inhalt 14;Zusatzinformation - Art 15;Zusatzinformation- Inhalt 15;Zusatzinformation - Art 16;Zusatzinformation- Inhalt 16;Zusatzinformation - Art 17;Zusatzinformation- Inhalt 17;Zusatzinformation - Art 18;Zusatzinformation- Inhalt 18;Zusatzinformation - Art 19;Zusatzinformation- Inhalt 19;Zusatzinformation - Art 20;Zusatzinformation- Inhalt 20;Stück;Gewicht;Zahlweise;Forderungsart;Veranlagungsjahr;Zugeordnete Fälligkeit;Skontotyp;Auftragsnummer;Buchungstyp;USt-Schlüssel (Anzahlungen);EU-Land (Anzahlungen);Sachverhalt L+L (Anzahlungen);EU-Steuersatz (Anzahlungen);Erlöskonto (Anzahlungen);Herkunft-Kz;Buchungs GUID;KOST-Datum;SEPA-Mandatsreferenz;Skontosperre;Gesellschaftername;Beteiligtennummer;Identifikationsnummer;Zeichnernummer;Postensperre bis;Bezeichnung SoBil-Sachverhalt;Kennzeichen SoBil-Buchung;Festschreibung;Leistungsdatum;Datum Zuord. Steuerperiode;Fälligkeit;Generalumkehr (GU);Steuersatz;Land;Abrechnungsreferenz;BVV-Position;EU-Land u. UStID (Ursprung);EU-Steuersatz (Ursprung);Abw. Skontokonto'.split(';');
+  const DATEV_KONTEN = {
+    '03': { kasse: '1000', bank: '1200', erloese7: '8300', erloese19: '8400', erloeseKU: '8195',
+      ware7: '3300', ware19: '3400', ware0: '3200', verpackung: '4710', miete: '4210', kraftstoff: '4530', sonstiges: '4900' },
+    '04': { kasse: '1600', bank: '1800', erloese7: '4300', erloese19: '4400', erloeseKU: '4185',
+      ware7: '5300', ware19: '5400', ware0: '5200', verpackung: '6710', miete: '6310', kraftstoff: '6530', sonstiges: '6300' }
+  };
+  const DATEV_KONTEN_LABELS = [
+    ['kasse', 'Kasse (Bar)'], ['bank', 'Bank (Karte)'], ['erloese7', 'Erlöse 7 % (Automatik)'], ['erloese19', 'Erlöse 19 % (Automatik)'],
+    ['erloeseKU', 'Erlöse Kleinunternehmer (§ 19 UStG)'], ['ware7', 'Wareneingang 7 % (Automatik)'], ['ware19', 'Wareneingang 19 % (Automatik)'],
+    ['ware0', 'Wareneingang ohne Vorsteuer'], ['verpackung', 'Verpackungsmaterial'], ['miete', 'Miete'], ['kraftstoff', 'Kraftstoff'], ['sonstiges', 'Sonstiges']
+  ];
+  function datevKonten(skr, custom) {
+    const base = Object.assign({}, DATEV_KONTEN[skr] || DATEV_KONTEN['03']);
+    if (custom) Object.keys(base).forEach(k => { if (custom[k] && /^\d{4,8}$/.test(String(custom[k]).trim())) base[k] = String(custom[k]).trim(); });
+    return base;
+  }
+  const dq = t => '"' + String(t == null ? '' : t).replace(/[\r\n;]+/g, ' ').replace(/"/g, '""') + '"';
+  const pad2 = n => String(n).padStart(2, '0');
+  function lastDay(y, m) { return new Date(+y, +m, 0).getDate(); }
+
+  // Buchungen: Einnahmen je Tag -> Kasse (Bar) / Bank (Karte) an Erlöskonto je Steuersatz.
+  // Bar/Karte werden anteilig auf 7 %/19 % verteilt (Z-Bon trennt Zahlungsart und Steuersatz nicht).
+  // Ausgaben -> Aufwandskonto an Kasse (Standard) oder Bank; BU-Schlüssel nur bei Konten ohne Automatik.
+  function datevBuchungen(data, jahr, art, wert, opt) {
+    opt = opt || {};
+    const skr = opt.skr === '04' ? '04' : '03';
+    const K = datevKonten(skr, opt.konten);
+    const klein = !!opt.klein;
+    const ausGegen = opt.ausgabenGegen === 'bank' ? K.bank : K.kasse;
+    const p = periodInfo(jahr, art, wert);
+    const rows = [];
+    const items = [];
+    data.einnahmen.filter(e => p.inP(e.datum)).forEach(e => items.push({ t: 'E', d: e.datum, x: e }));
+    data.ausgaben.filter(a => p.inP(a.datum)).forEach(a => items.push({ t: 'A', d: a.datum, x: a }));
+    items.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.t === b.t ? 0 : a.t === 'E' ? -1 : 1));
+    const push = (betrag, sh, konto, gegen, bu, datum, beleg, text) => {
+      betrag = r2(Math.abs(betrag));
+      if (!(betrag > 0)) return;
+      const r = Array(DATEV_COLS.length).fill('');
+      r[0] = csvNum(betrag);
+      r[1] = dq(sh);
+      r[6] = konto;
+      r[7] = gegen;
+      r[8] = dq(bu || '');
+      r[9] = datum.slice(8, 10) + datum.slice(5, 7);
+      r[10] = dq(beleg.slice(0, 36));
+      r[13] = dq(text.slice(0, 60));
+      rows.push(r);
+    };
+    items.forEach(it => {
+      const d = it.d, ttmm = d.slice(8, 10) + '.' + d.slice(5, 7) + '.';
+      if (it.t === 'E') {
+        const e = it.x;
+        const b7 = e.b7 || 0, b19 = e.b19 || 0, umsatz = r2(b7 + b19);
+        let bar = e.bar || 0, karte = e.karte || 0, zahl = bar + karte;
+        if (zahl <= 0) { bar = umsatz; zahl = umsatz; }
+        const anteilBar = zahl > 0 ? bar / zahl : 1;
+        const teile = klein ? [['', r2(b7 + b19), K.erloeseKU]] : [['7', b7, K.erloese7], ['19', b19, K.erloese19]];
+        teile.forEach(([satz, b, erloes]) => {
+          if (!(b > 0)) return;
+          const teilBar = r2(b * anteilBar), teilKarte = r2(b - teilBar);
+          const st = klein ? '' : ' ' + satz + ' %';
+          push(teilBar, 'S', K.kasse, erloes, '', d, 'ZB-' + d.replace(/-/g, ''), 'Tageseinnahmen bar' + st + ' ' + ttmm);
+          push(teilKarte, 'S', K.bank, erloes, '', d, 'ZB-' + d.replace(/-/g, ''), 'Tageseinnahmen Karte' + st + ' ' + ttmm);
+        });
+      } else {
+        const a = it.x, kat = KATS.includes(a.kategorie) ? a.kategorie : 'Sonstiges', satz = +a.satz || 0;
+        let konto, bu = '';
+        if (kat === 'Ware') konto = klein || satz === 0 ? K.ware0 : (satz === 7 ? K.ware7 : K.ware19);
+        else {
+          konto = K[{ Verpackung: 'verpackung', Miete: 'miete', Kraftstoff: 'kraftstoff' }[kat] || 'sonstiges'];
+          if (!klein) bu = satz === 7 ? '8' : satz === 19 ? '9' : '';
+        }
+        const lief = (a.lieferant || '').trim();
+        push(a.brutto || 0, 'S', konto, ausGegen, bu, d, 'A-' + d.replace(/-/g, ''), lief ? lief + ' - ' + kat : 'Ausgabe ' + kat);
+      }
+    });
+    return { rows, zeitraum: p.label, von: p.jahr + pad2(p.von) + '01', bis: p.jahr + pad2(p.bis) + pad2(lastDay(p.jahr, p.bis)), skr };
+  }
+
+  function datevEXTF(data, jahr, art, wert, opt, now) {
+    opt = opt || {};
+    now = now || new Date();
+    const b = datevBuchungen(data, jahr, art, wert, opt);
+    const ts = now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + pad2(now.getHours()) + pad2(now.getMinutes()) + pad2(now.getSeconds()) + '000';
+    const num = v => /^\d+$/.test(String(v || '').trim()) ? String(v).trim() : '';
+    const head = ['"EXTF"', '700', '21', '"Buchungsstapel"', '13', ts, '', '"HB"', dq('Hofladen-Buch'), '""',
+      num(opt.berater), num(opt.mandant), String(jahr) + '0101', '4', b.von, b.bis, dq(('Buchungsstapel ' + b.zeitraum).slice(0, 30)), '""',
+      '1', '0', '0', '"EUR"', '""', '""', '', '', dq(b.skr), '', '', '""', '""'];
+    const lines = [head.join(';'), DATEV_COLS.join(';')].concat(b.rows.map(r => r.join(';')));
+    return { text: lines.join('\r\n') + '\r\n', anzahl: b.rows.length, zeitraum: b.zeitraum, skr: b.skr };
+  }
+
+  // Windows-1252 (ANSI): Latin-1 direkt, Sonderzeichen 0x80-0x9F per Tabelle, Rest '?'
+  const CP1252_EXTRA = { 0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87,
+    0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A, 0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E, 0x2018: 0x91, 0x2019: 0x92,
+    0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x02DC: 0x98, 0x2122: 0x99, 0x0161: 0x9A,
+    0x203A: 0x9B, 0x0153: 0x9C, 0x017E: 0x9E, 0x0178: 0x9F };
+  function toCp1252(str) {
+    const out = [];
+    for (const ch of String(str)) {
+      const c = ch.codePointAt(0);
+      if (c < 0x80 || (c >= 0xA0 && c <= 0xFF)) out.push(c);
+      else if (CP1252_EXTRA[c] != null) out.push(CP1252_EXTRA[c]);
+      else out.push(0x3F);
+    }
+    return new Uint8Array(out);
+  }
+
   const Logic = { parseNum, splitVat, einCalc, ausCalc, monthSummary, toCSV, validData, beispielDaten, r2,
-    periodInfo, ustva, euer, ustvaCSV, euerCSV, volleEuro, DOK_FUSS };
+    periodInfo, ustva, euer, ustvaCSV, euerCSV, volleEuro, DOK_FUSS,
+    DATEV_COLS, DATEV_KONTEN, DATEV_KONTEN_LABELS, datevKonten, datevBuchungen, datevEXTF, toCp1252 };
   if (typeof module !== 'undefined' && module.exports) module.exports = Logic;
   if (typeof document === 'undefined') return;
 
@@ -489,7 +602,7 @@
   }
   function dokAuswahl() {
     const z = $('dok-zeitraum').value || 'm1';
-    return { dok: $('dok-art').value, jahr: $('dok-jahr').value, art: z[0] === 'q' ? 'quartal' : 'monat', wert: +z.slice(1) };
+    return { dok: $('dok-art').value, jahr: $('dok-jahr').value, art: z[0] === 'q' ? 'quartal' : z[0] === 'y' ? 'jahr' : 'monat', wert: +z.slice(1) || 1 };
   }
   let dokCSV = '', dokName = '';
   const eurK = n => new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n || 0) + ' €';
@@ -576,7 +689,55 @@
   $('btn-print').addEventListener('click', () => window.print());
   $('btn-dok-csv').addEventListener('click', () => { if (dokCSV) download(dokName, dokCSV, 'text/csv;charset=utf-8'); });
 
+
+  // ----- DATEV-Export -----
+  function datevSettings() {
+    const st = settings();
+    if (!st.datev) st.datev = { skr: '03', berater: '', mandant: '', ausgabenGegen: 'kasse', konten: {} };
+    if (!st.datev.konten) st.datev.konten = {};
+    return st.datev;
+  }
+  function renderDatevKonten() {
+    const dv = datevSettings(), skr = dv.skr === '04' ? '04' : '03';
+    const K = datevKonten(skr, dv.konten[skr]);
+    $('dv-konten').innerHTML = DATEV_KONTEN_LABELS.map(([k, l]) =>
+      '<label>' + esc(l) + '<input type="text" inputmode="numeric" data-konto="' + k + '" value="' + esc(K[k]) + '"></label>').join('');
+    $('dv-konten').querySelectorAll('[data-konto]').forEach(inp => inp.addEventListener('change', () => {
+      const v = inp.value.trim();
+      if (!/^\d{4,8}$/.test(v)) { alert('Bitte eine Kontonummer mit 4 bis 8 Ziffern eingeben.'); inp.value = datevKonten(skr, dv.konten[skr])[inp.dataset.konto]; return; }
+      if (!dv.konten[skr]) dv.konten[skr] = {};
+      dv.konten[skr][inp.dataset.konto] = v; save();
+    }));
+  }
+  function fillDatev() {
+    const dv = datevSettings();
+    $('dv-skr').value = dv.skr === '04' ? '04' : '03';
+    $('dv-berater').value = dv.berater || '';
+    $('dv-mandant').value = dv.mandant || '';
+    $('dv-ausgegen').value = dv.ausgabenGegen === 'bank' ? 'bank' : 'kasse';
+    renderDatevKonten();
+  }
+  $('dv-skr').addEventListener('change', () => { datevSettings().skr = $('dv-skr').value; save(); renderDatevKonten(); });
+  $('dv-berater').addEventListener('input', () => { datevSettings().berater = $('dv-berater').value.trim(); save(); });
+  $('dv-mandant').addEventListener('input', () => { datevSettings().mandant = $('dv-mandant').value.trim(); save(); });
+  $('dv-ausgegen').addEventListener('change', () => { datevSettings().ausgabenGegen = $('dv-ausgegen').value; save(); });
+  $('dv-reset').addEventListener('click', () => {
+    const dv = datevSettings(); dv.konten[dv.skr === '04' ? '04' : '03'] = {}; save(); renderDatevKonten();
+  });
+  $('btn-datev').addEventListener('click', () => {
+    const a = dokAuswahl(), dv = datevSettings(), skr = dv.skr === '04' ? '04' : '03';
+    const jahr = a.jahr || String(new Date().getFullYear());
+    const x = datevEXTF(data, jahr, a.art, a.wert, { skr, konten: dv.konten[skr], klein: !!settings().klein,
+      berater: dv.berater, mandant: dv.mandant, ausgabenGegen: dv.ausgabenGegen });
+    if (!x.anzahl) { $('dv-msg').textContent = 'Keine Buchungen im Zeitraum ' + x.zeitraum + '.'; return; }
+    const zr = a.art === 'jahr' ? jahr : jahr + '-' + (a.art === 'quartal' ? 'Q' + a.wert : pad2(a.wert));
+    download('EXTF_Buchungsstapel_' + zr + '.csv', toCp1252(x.text), 'text/csv');
+    $('dv-msg').textContent = x.anzahl + ' Buchungen für ' + x.zeitraum + ' exportiert (SKR' + skr + ').' +
+      ((!dv.berater || !dv.mandant) ? ' Hinweis: Berater- und/oder Mandantennummer fehlen – DATEV fragt sie beim Import ggf. ab.' : '');
+  });
+
   function renderAll() { renderEin(); renderAus(); renderMonat(); renderAbschluss(); }
+  fillDatev();
   fillSettings();
   $('dok-zeitraum').value = 'm' + (new Date().getMonth() + 1);
   (function () { const g = settings().gezUst && settings().gezUst[$('dok-jahr').value || String(new Date().getFullYear())]; if (g) $('dok-gez').value = String(g).replace('.', ','); })();

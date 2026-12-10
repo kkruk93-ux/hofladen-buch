@@ -175,6 +175,7 @@
               <option value="q1">1. Quartal</option><option value="q2">2. Quartal</option>
               <option value="q3">3. Quartal</option><option value="q4">4. Quartal</option>
             </optgroup>
+            <option value="y">Ganzes Jahr</option>
           </select>
         </label>
         <label id="dok-gez-wrap">Gezahlte USt an das Finanzamt im Jahr (€, optional)
@@ -198,6 +199,38 @@
         <button type="button" class="primary" id="btn-print">Als PDF drucken</button>
         <button type="button" id="btn-dok-csv">CSV dieses Dokuments</button>
       </div>
+
+      <h3>DATEV-Export</h3>
+      <div class="grid">
+        <label>Kontenrahmen
+          <select id="dv-skr">
+            <option value="03">SKR03</option>
+            <option value="04">SKR04</option>
+          </select>
+        </label>
+        <label>Beraternummer (vom Steuerberater)
+          <input type="text" inputmode="numeric" id="dv-berater" placeholder="leer lassen, falls unbekannt">
+        </label>
+        <label>Mandantennummer (vom Steuerberater)
+          <input type="text" inputmode="numeric" id="dv-mandant" placeholder="leer lassen, falls unbekannt">
+        </label>
+        <label>Gegenkonto für Ausgaben
+          <select id="dv-ausgegen">
+            <option value="kasse">Kasse</option>
+            <option value="bank">Bank</option>
+          </select>
+        </label>
+      </div>
+      <details class="konten">
+        <summary>Konten-Zuordnung bearbeiten</summary>
+        <div class="grid" id="dv-konten"></div>
+        <div class="actions"><button type="button" id="dv-reset">Standardkonten wiederherstellen</button></div>
+      </details>
+      <div class="actions">
+        <button type="button" class="primary" id="btn-datev">DATEV-Export (Buchungsstapel)</button>
+      </div>
+      <p class="hint">Exportiert den oben gewählten Zeitraum (Monat, Quartal oder Jahr) als DATEV-Datei im Format EXTF (Buchungsstapel, Windows-1252). <b>Vor dem ersten Import sollte der Steuerberater die Konten bestätigen</b> und Berater- und Mandantennummer eintragen. Bar und Karte werden anteilig auf 7 % und 19 % verteilt, weil der Z-Bon Zahlungsart und Steuersatz nicht getrennt ausweist. Die Datei nicht in Excel speichern, sonst kann die Kopfzeile beschädigt werden.</p>
+      <p class="msg" id="dv-msg"></p>
     </div>
 
     <div id="dokument" class="dokument"></div>
