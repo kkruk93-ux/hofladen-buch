@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f6b3a">
+<meta name="description" content="Hilfswerkzeug für Hofläden: Tageseinnahmen, Ausgaben, Monatsübersicht und Export.">
+<title>Hofladen-Buch (Demo)</title>
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+<link rel="apple-touch-icon" href="./icons/icon-192.png">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<header>
+  <h1>Hofladen-Buch <span class="badge">Demo</span></h1>
+  <p class="sub">Tageseinnahmen aus dem Z-Bon, Ausgaben und Monatsübersicht – alle Daten bleiben nur auf diesem Gerät.</p>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="tab active" data-tab="einnahmen" role="tab">Tageseinnahmen</button>
+  <button class="tab" data-tab="ausgaben" role="tab">Ausgaben</button>
+  <button class="tab" data-tab="monat" role="tab">Monatsübersicht</button>
+  <button class="tab" data-tab="export" role="tab">Export / Backup</button>
+</nav>
+
+<main>
+  <!-- TAGESEINNAHMEN -->
+  <section id="tab-einnahmen" class="panel">
+    <h2>Tageseinnahmen (Z-Bon)</h2>
+    <form id="form-ein" autocomplete="off">
+      <input type="hidden" id="ein-id">
+      <div class="grid">
+        <label>Datum
+          <input type="date" id="ein-datum" required>
+        </label>
+        <label>Bar (€)
+          <input type="text" inputmode="decimal" id="ein-bar" placeholder="0,00">
+        </label>
+        <label>Karte (€)
+          <input type="text" inputmode="decimal" id="ein-karte" placeholder="0,00">
+        </label>
+        <label>Brutto-Umsatz 7 % USt (€)
+          <input type="text" inputmode="decimal" id="ein-b7" placeholder="0,00">
+        </label>
+        <label>Brutto-Umsatz 19 % USt (€)
+          <input type="text" inputmode="decimal" id="ein-b19" placeholder="0,00">
+        </label>
+      </div>
+      <div class="calc" id="ein-calc">–</div>
+      <p class="warn" id="ein-warn" hidden></p>
+      <div class="actions">
+        <button type="submit" class="primary" id="ein-save">Tag speichern</button>
+        <button type="button" id="ein-cancel" hidden>Abbrechen</button>
+      </div>
+    </form>
+
+    <h3>Erfasste Tage</h3>
+    <div class="tablewrap">
+      <table id="tbl-ein">
+        <thead><tr><th>Datum</th><th>Bar</th><th>Karte</th><th>Brutto 7 %</th><th>Brutto 19 %</th><th>Netto</th><th>USt</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- AUSGABEN -->
+  <section id="tab-ausgaben" class="panel" hidden>
+    <h2>Ausgaben / Eingangsrechnungen</h2>
+    <form id="form-aus" autocomplete="off">
+      <input type="hidden" id="aus-id">
+      <div class="grid">
+        <label>Datum
+          <input type="date" id="aus-datum" required>
+        </label>
+        <label>Lieferant
+          <input type="text" id="aus-lief" placeholder="z. B. Großhandel">
+        </label>
+        <label>Kategorie
+          <select id="aus-kat">
+            <option>Ware</option>
+            <option>Verpackung</option>
+            <option>Miete</option>
+            <option>Kraftstoff</option>
+            <option>Sonstiges</option>
+          </select>
+        </label>
+        <label>Betrag brutto (€)
+          <input type="text" inputmode="decimal" id="aus-brutto" placeholder="0,00" required>
+        </label>
+        <label>USt-Satz
+          <select id="aus-satz">
+            <option value="7">7 %</option>
+            <option value="19">19 %</option>
+            <option value="0">0 % (keine USt)</option>
+          </select>
+        </label>
+      </div>
+      <div class="calc" id="aus-calc">–</div>
+      <div class="actions">
+        <button type="submit" class="primary" id="aus-save">Ausgabe speichern</button>
+        <button type="button" id="aus-cancel" hidden>Abbrechen</button>
+      </div>
+    </form>
+
+    <h3>Erfasste Ausgaben</h3>
+    <div class="tablewrap">
+      <table id="tbl-aus">
+        <thead><tr><th>Datum</th><th>Lieferant</th><th>Kategorie</th><th>Brutto</th><th>Satz</th><th>Netto</th><th>Vorsteuer</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- MONATSÜBERSICHT -->
+  <section id="tab-monat" class="panel" hidden>
+    <h2>Monatsübersicht</h2>
+    <label class="inline">Monat <input type="month" id="monat"></label>
+    <div class="cards" id="mon-cards"></div>
+    <h3>Einnahmen und Ausgaben pro Tag</h3>
+    <div class="chartwrap"><svg id="chart" viewBox="0 0 800 300" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben pro Tag"></svg></div>
+    <p class="legend"><span class="sw ein"></span> Einnahmen (brutto) &nbsp; <span class="sw aus"></span> Ausgaben (brutto)</p>
+  </section>
+
+  <!-- EXPORT -->
+  <section id="tab-export" class="panel" hidden>
+    <h2>Export für den Steuerberater</h2>
+    <label class="inline">Monat <input type="month" id="csv-monat"></label>
+    <div class="actions">
+      <button type="button" class="primary" id="btn-csv">CSV-Datei für den Monat herunterladen</button>
+    </div>
+    <p class="hint">Die CSV-Datei verwendet Semikolon als Trennzeichen und Komma als Dezimalzeichen (öffnet sich direkt in deutschem Excel).</p>
+
+    <h2>Backup</h2>
+    <div class="actions">
+      <button type="button" id="btn-backup">Backup als JSON speichern</button>
+      <label class="filebtn">Backup aus JSON laden<input type="file" id="file-import" accept="application/json,.json" hidden></label>
+    </div>
+    <p class="hint">Beim Laden eines Backups werden die aktuellen Daten auf diesem Gerät ersetzt.</p>
+
+    <h2>Beispieldaten</h2>
+    <div class="actions">
+      <button type="button" id="btn-beispiel">Beispieldaten laden</button>
+      <button type="button" class="danger" id="btn-clear">Alle Daten löschen</button>
+    </div>
+    <p class="hint">Beispieldaten sind frei erfunden und nur zum Ausprobieren gedacht; sie sind in Listen mit „Beispiel“ markiert.</p>
+    <p class="msg" id="export-msg"></p>
+  </section>
+</main>
+
+<footer>
+  Hilfswerkzeug – ersetzt keine Steuerberatung, kein TSE-Kassensystem und keine GoBD-konforme Buchhaltung.
+</footer>
+
+<script src="./app.js"></script>
+</body>
+</html>
