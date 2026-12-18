@@ -1,5 +1,6 @@
-const CACHE = 'hofladen-buch-v3';
-const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.json',
+const CACHE = 'hofladen-buch-v5';
+const ASSETS = ['./', './index.html', './style.css', './logic.js', './app.js', './manifest.json',
+  './vendor/pdfjs/pdf.min.js', './vendor/pdfjs/pdf.worker.min.js',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-192-maskable.png', './icons/icon-512-maskable.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

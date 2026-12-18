@@ -1,392 +1,133 @@
-/* Hofladen-Buch (Demo) – reine Logik + UI. Daten nur in localStorage. */
-(function (global) {
+/* Hofladen-Buch – Oberfläche. Daten nur in localStorage. */
+(function () {
   'use strict';
+  const L = window.HofladenLogic;
+  const {
+    parseNum, einCalc, ausCalc, monthSummary, toCSV, beispielDaten, validData,
+    periodInfo, ustva, euer, ustvaCSV, euerCSV, datevKonten, datevEXTF, datevFromRechnungen,
+    toCp1252, deDate, inMonth, pad2, DATEV_KONTEN_LABELS, DOK_FUSS,
+    parseInvoiceText, lineAmount, invoiceTotals, pruefeRechnung,
+    normalizeData, naechsteNummer, istDoppelteNummer, itemsToLines, leereRechnung,
+    rechnungWerte, defaultBetrieb, defaultArtikel
+  } = L;
+
   const KEY = 'hofladen-buch-v1';
-
-  // ---------- Reine Logik ----------
-  function parseNum(s) {
-    if (typeof s === 'number') return isFinite(s) ? s : 0;
-    if (s == null) return 0;
-    s = String(s).trim().replace(/\s|€/g, '');
-    if (!s) return 0;
-    if (s.includes(',') && s.includes('.')) s = s.replace(/\./g, '');
-    s = s.replace(',', '.');
-    const n = parseFloat(s);
-    return isFinite(n) ? n : NaN;
-  }
-  const r2 = n => Math.round((n + Number.EPSILON) * 100) / 100;
-  function splitVat(brutto, satz) {
-    brutto = brutto || 0;
-    const netto = satz > 0 ? brutto / (1 + satz / 100) : brutto;
-    return { netto: r2(netto), ust: r2(brutto - netto) };
-  }
-  function einCalc(e) {
-    const a = splitVat(e.b7, 7), b = splitVat(e.b19, 19);
-    const brutto = r2((e.b7 || 0) + (e.b19 || 0));
-    return { brutto, netto: r2(a.netto + b.netto), ust7: a.ust, ust19: b.ust, ust: r2(a.ust + b.ust),
-      zahlung: r2((e.bar || 0) + (e.karte || 0)) };
-  }
-  function ausCalc(a) { return splitVat(a.brutto, a.satz); }
-  const inMonth = (d, m) => typeof d === 'string' && d.slice(0, 7) === m;
-
-  function monthSummary(data, m) {
-    const ein = data.einnahmen.filter(e => inMonth(e.datum, m));
-    const aus = data.ausgaben.filter(a => inMonth(a.datum, m));
-    const s = { einBrutto: 0, einNetto: 0, ust7: 0, ust19: 0, ust: 0, ausBrutto: 0, ausNetto: 0, vorsteuer: 0,
-      tage: ein.length, belege: aus.length, beispiel: false };
-    ein.forEach(e => { const c = einCalc(e); s.einBrutto += c.brutto; s.einNetto += c.netto; s.ust7 += c.ust7; s.ust19 += c.ust19; s.ust += c.ust; if (e.beispiel) s.beispiel = true; });
-    aus.forEach(a => { const c = ausCalc(a); s.ausBrutto += a.brutto || 0; s.ausNetto += c.netto; s.vorsteuer += c.ust; if (a.beispiel) s.beispiel = true; });
-    ['einBrutto', 'einNetto', 'ust7', 'ust19', 'ust', 'ausBrutto', 'ausNetto', 'vorsteuer'].forEach(k => s[k] = r2(s[k]));
-    s.ergebnisBrutto = r2(s.einBrutto - s.ausBrutto);
-    s.ergebnisNetto = r2(s.einNetto - s.ausNetto);
-    s.zahllast = r2(s.ust - s.vorsteuer);
-    return s;
-  }
-
-  const csvNum = n => (r2(n || 0)).toFixed(2).replace('.', ',');
-  const csvTxt = t => { t = String(t == null ? '' : t); return /[;"\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
-  const deDate = d => d ? d.slice(8, 10) + '.' + d.slice(5, 7) + '.' + d.slice(0, 4) : '';
-
-  function toCSV(data, m) {
-    const head = ['Datum', 'Art', 'Beschreibung', 'Kategorie', 'Bar', 'Karte', 'Brutto 7%', 'USt 7%', 'Brutto 19%', 'USt 19%',
-      'Brutto 0%', 'Netto gesamt', 'USt/Vorsteuer gesamt', 'Hinweis'];
-    const rows = [head];
-    const items = [];
-    data.einnahmen.filter(e => inMonth(e.datum, m)).forEach(e => items.push({ t: 'E', d: e.datum, x: e }));
-    data.ausgaben.filter(a => inMonth(a.datum, m)).forEach(a => items.push({ t: 'A', d: a.datum, x: a }));
-    items.sort((p, q) => p.d < q.d ? -1 : p.d > q.d ? 1 : (p.t === q.t ? 0 : p.t === 'E' ? -1 : 1));
-    items.forEach(it => {
-      if (it.t === 'E') {
-        const e = it.x, c = einCalc(e);
-        const hinweis = [e.beispiel ? 'BEISPIEL' : '', Math.abs(c.zahlung - c.brutto) >= 0.01 ? 'Bar+Karte weicht vom Brutto-Umsatz ab' : ''].filter(Boolean).join('; ');
-        const n7 = splitVat(e.b7, 7).netto, n19 = splitVat(e.b19, 19).netto;
-        rows.push([deDate(e.datum), 'Einnahme', 'Tageseinnahmen Z-Bon', '', csvNum(e.bar), csvNum(e.karte),
-          csvNum(e.b7), csvNum(c.ust7), csvNum(e.b19), csvNum(c.ust19), '', csvNum(n7 + n19), csvNum(c.ust), hinweis]);
-      } else {
-        const a = it.x, c = ausCalc(a);
-        rows.push([deDate(a.datum), 'Ausgabe', a.lieferant || '', a.kategorie || '', '', '',
-          a.satz === 7 ? csvNum(a.brutto) : '', a.satz === 7 ? csvNum(c.ust) : '',
-          a.satz === 19 ? csvNum(a.brutto) : '', a.satz === 19 ? csvNum(c.ust) : '',
-          a.satz === 0 ? csvNum(a.brutto) : '', csvNum(c.netto), csvNum(c.ust), a.beispiel ? 'BEISPIEL' : '']);
-      }
-    });
-    const s = monthSummary(data, m);
-    rows.push([]);
-    rows.push(['', 'Summe', 'Einnahmen brutto', csvNum(s.einBrutto), '', '', '', '', '', '', '', '', '', s.beispiel ? 'enthält BEISPIELDATEN' : '']);
-    rows.push(['', 'Summe', 'Ausgaben brutto', csvNum(s.ausBrutto)]);
-    rows.push(['', 'Summe', 'Umsatzsteuer', csvNum(s.ust)]);
-    rows.push(['', 'Summe', 'Vorsteuer', csvNum(s.vorsteuer)]);
-    rows.push(['', 'Summe', 'Zahllast (Umsatzsteuer - Vorsteuer)', csvNum(s.zahllast)]);
-    return '\uFEFF' + rows.map(r => r.map(csvTxt).join(';')).join('\r\n') + '\r\n';
-  }
-
-  function validData(o) {
-    return o && typeof o === 'object' && Array.isArray(o.einnahmen) && Array.isArray(o.ausgaben);
-  }
-
-  function beispielDaten(m) {
-    const d = n => m + '-' + String(n).padStart(2, '0');
-    return {
-      version: 1,
-      einnahmen: [
-        { id: 'b1', datum: d(1), bar: 310.5, karte: 120, b7: 400.5, b19: 30, beispiel: true },
-        { id: 'b2', datum: d(2), bar: 280, karte: 95.4, b7: 350.4, b19: 25, beispiel: true },
-        { id: 'b3', datum: d(3), bar: 420.2, karte: 160, b7: 540.2, b19: 40, beispiel: true }
-      ],
-      ausgaben: [
-        { id: 'a1', datum: d(1), lieferant: 'Beispiel-Großhandel', kategorie: 'Ware', brutto: 214, satz: 7, beispiel: true },
-        { id: 'a2', datum: d(2), lieferant: 'Beispiel-Verpackungen', kategorie: 'Verpackung', brutto: 35.7, satz: 19, beispiel: true },
-        { id: 'a3', datum: d(3), lieferant: 'Beispiel-Tankstelle', kategorie: 'Kraftstoff', brutto: 60, satz: 19, beispiel: true }
-      ]
-    };
-  }
-
-
-  // ---------- Abschluss / Dokumente (Logik) ----------
-  const KATS = ['Ware', 'Verpackung', 'Miete', 'Kraftstoff', 'Sonstiges'];
-  // Zeitraum: art 'monat' (wert 1-12) | 'quartal' (wert 1-4) | 'jahr'
-  function periodInfo(jahr, art, wert) {
-    jahr = String(jahr);
-    let von, bis, label;
-    if (art === 'quartal') {
-      const q = +wert || 1; von = (q - 1) * 3 + 1; bis = von + 2;
-      label = q + '. Quartal ' + jahr;
-    } else if (art === 'jahr') {
-      von = 1; bis = 12; label = 'Jahr ' + jahr;
-    } else {
-      von = bis = +wert || 1;
-      label = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'][von - 1] + ' ' + jahr;
-    }
-    const inP = d => typeof d === 'string' && d.slice(0, 4) === jahr && +d.slice(5, 7) >= von && +d.slice(5, 7) <= bis;
-    return { jahr, von, bis, label, inP };
-  }
-  const exactNet = (brutto, satz) => satz > 0 ? (brutto || 0) / (1 + satz / 100) : (brutto || 0);
-  // Bemessungsgrundlage in vollen Euro (Cent weglassen); negative Beträge Richtung null
-  const volleEuro = n => Math.trunc((n || 0) + (n >= 0 ? 1e-9 : -1e-9));
-
-  function summen(data, inP) {
-    const s = { b7: 0, b19: 0, n7: 0, n19: 0, einBrutto: 0, ausBrutto: 0, vorsteuer: 0, kat: {}, beispiel: false };
-    data.einnahmen.filter(e => inP(e.datum)).forEach(e => {
-      s.b7 += e.b7 || 0; s.b19 += e.b19 || 0;
-      s.n7 += exactNet(e.b7, 7); s.n19 += exactNet(e.b19, 19);
-      if (e.beispiel) s.beispiel = true;
-    });
-    s.einBrutto = s.b7 + s.b19;
-    data.ausgaben.filter(a => inP(a.datum)).forEach(a => {
-      const b = a.brutto || 0, satz = +a.satz || 0;
-      const netto = exactNet(b, satz);
-      s.ausBrutto += b; s.vorsteuer += b - netto;
-      const k = KATS.includes(a.kategorie) ? a.kategorie : 'Sonstiges';
-      if (!s.kat[k]) s.kat[k] = { brutto: 0, netto: 0 };
-      s.kat[k].brutto += b; s.kat[k].netto += netto;
-      if (a.beispiel) s.beispiel = true;
-    });
-    s.ust7 = s.b7 - s.n7; s.ust19 = s.b19 - s.n19;
-    return s;
-  }
-
-  function ustva(data, jahr, art, wert, klein) {
-    const p = periodInfo(jahr, art, wert);
-    const s = summen(data, p.inP);
-    const g81 = volleEuro(s.n19), g86 = volleEuro(s.n7);
-    const st81 = r2(g81 * 0.19), st86 = r2(g86 * 0.07);
-    const kz66 = r2(s.vorsteuer);
-    const kz83 = r2(st81 + st86 - kz66);
-    return { zeitraum: p.label, klein: !!klein, beispiel: s.beispiel,
-      kz81: g81, st81, kz86: g86, st86,
-      ustSumme: r2(st81 + st86), kz66, kz83,
-      netto19genau: r2(s.n19), netto7genau: r2(s.n7) };
-  }
-
-  function euer(data, jahr, gezUst, klein) {
-    const p = periodInfo(jahr, 'jahr');
-    const s = summen(data, p.inP);
-    klein = !!klein;
-    const r = { jahr: String(jahr), klein, beispiel: s.beispiel, kat: [] };
-    if (klein) {
-      r.einnahmen = [{ t: 'Betriebseinnahmen (brutto, Kleinunternehmer)', v: r2(s.einBrutto) }];
-      KATS.forEach(k => { if (s.kat[k]) r.kat.push({ t: k, v: r2(s.kat[k].brutto) }); });
-      r.summeEinnahmen = r2(s.einBrutto);
-      r.summeAusgaben = r2(s.ausBrutto);
-    } else {
-      const n7 = r2(s.n7), n19 = r2(s.n19), ust = r2(s.ust7 + s.ust19), vst = r2(s.vorsteuer);
-      r.einnahmen = [
-        { t: 'Umsatzerlöse mit 7 % USt (netto)', v: n7 },
-        { t: 'Umsatzerlöse mit 19 % USt (netto)', v: n19 },
-        { t: 'Vereinnahmte Umsatzsteuer', v: ust }
-      ];
-      KATS.forEach(k => { if (s.kat[k]) r.kat.push({ t: k, v: r2(s.kat[k].netto) }); });
-      const gez = (gezUst == null || gezUst === '' || isNaN(gezUst)) ? 0 : r2(gezUst);
-      r.vorsteuer = vst; r.gezUst = gez;
-      r.summeEinnahmen = r2(n7 + n19 + ust);
-      r.summeAusgaben = r2(r.kat.reduce((a, k) => a + k.v, 0) + vst + gez);
-    }
-    r.gewinn = r2(r.summeEinnahmen - r.summeAusgaben);
-    return r;
-  }
-
-  const DOK_FUSS = 'Erstellt mit Hofladen-Buch – Hilfswerkzeug, keine Steuerberatung. Angaben vor Abgabe prüfen.';
-  function kopfRows(titel, zeitraum, kopf, erstellt) {
-    return [[titel], ['Zeitraum', zeitraum], ['Name / Firma', (kopf && kopf.firma) || ''], ['Steuernummer', (kopf && kopf.stnr) || ''],
-      ['Erstellt am', erstellt || ''], []];
-  }
-  function ustvaCSV(u, kopf, erstellt) {
-    const rows = kopfRows('Umsatzsteuer-Voranmeldung – Werte für ELSTER (Übersicht)', u.zeitraum, kopf, erstellt);
-    rows.push(['Kennzahl', 'Bezeichnung', 'Bemessungsgrundlage (volle Euro)', 'Steuer (EUR)']);
-    rows.push(['81', 'Steuerpflichtige Umsätze zum Steuersatz von 19 %', String(u.kz81), csvNum(u.st81)]);
-    rows.push(['86', 'Steuerpflichtige Umsätze zum Steuersatz von 7 %', String(u.kz86), csvNum(u.st86)]);
-    rows.push(['', 'Umsatzsteuer gesamt', '', csvNum(u.ustSumme)]);
-    rows.push(['66', 'Vorsteuerbeträge aus Rechnungen von anderen Unternehmern', '', csvNum(u.kz66)]);
-    rows.push(['83', u.kz83 >= 0 ? 'Verbleibende Umsatzsteuer-Vorauszahlung' : 'Verbleibender Überschuss (Erstattung)', '', csvNum(u.kz83)]);
-    if (u.beispiel) rows.push([], ['HINWEIS', 'Enthält Beispieldaten']);
-    rows.push([], [DOK_FUSS]);
-    return '\uFEFF' + rows.map(r => r.map(csvTxt).join(';')).join('\r\n') + '\r\n';
-  }
-  function euerCSV(e, kopf, erstellt) {
-    const rows = kopfRows('Einnahmenüberschussrechnung ' + e.jahr + ' (Übersicht, angelehnt an Anlage EÜR)', 'Jahr ' + e.jahr, kopf, erstellt);
-    rows.push(['Position', 'Betrag (EUR)']);
-    rows.push(['Betriebseinnahmen']);
-    e.einnahmen.forEach(x => rows.push([x.t, csvNum(x.v)]));
-    rows.push(['Summe Betriebseinnahmen', csvNum(e.summeEinnahmen)]);
-    rows.push([]);
-    rows.push([e.klein ? 'Betriebsausgaben (brutto)' : 'Betriebsausgaben (netto)']);
-    e.kat.forEach(x => rows.push([x.t, csvNum(x.v)]));
-    if (!e.klein) {
-      rows.push(['Gezahlte Vorsteuerbeträge', csvNum(e.vorsteuer)]);
-      rows.push(['An das Finanzamt gezahlte Umsatzsteuer (manuell)', csvNum(e.gezUst)]);
-    }
-    rows.push(['Summe Betriebsausgaben', csvNum(e.summeAusgaben)]);
-    rows.push([]);
-    rows.push([e.gewinn >= 0 ? 'Gewinn' : 'Verlust', csvNum(e.gewinn)]);
-    if (e.beispiel) rows.push([], ['HINWEIS', 'Enthält Beispieldaten']);
-    rows.push([], [DOK_FUSS]);
-    return '\uFEFF' + rows.map(r => r.map(csvTxt).join(';')).join('\r\n') + '\r\n';
-  }
-
-
-  // ---------- DATEV-Export (EXTF Buchungsstapel) ----------
-  const DATEV_COLS = 'Umsatz (ohne Soll/Haben-Kz);Soll/Haben-Kennzeichen;WKZ Umsatz;Kurs;Basis-Umsatz;WKZ Basis-Umsatz;Konto;Gegenkonto (ohne BU-Schlüssel);BU-Schlüssel;Belegdatum;Belegfeld 1;Belegfeld 2;Skonto;Buchungstext;Postensperre;Diverse Adressnummer;Geschäftspartnerbank;Sachverhalt;Zinssperre;Beleglink;Beleginfo - Art 1;Beleginfo - Inhalt 1;Beleginfo - Art 2;Beleginfo - Inhalt 2;Beleginfo - Art 3;Beleginfo - Inhalt 3;Beleginfo - Art 4;Beleginfo - Inhalt 4;Beleginfo - Art 5;Beleginfo - Inhalt 5;Beleginfo - Art 6;Beleginfo - Inhalt 6;Beleginfo - Art 7;Beleginfo - Inhalt 7;Beleginfo - Art 8;Beleginfo - Inhalt 8;KOST1 - Kostenstelle;KOST2 - Kostenstelle;Kost-Menge;EU-Land u. UStID (Bestimmung);EU-Steuersatz (Bestimmung);Abw. Versteuerungsart;Sachverhalt L+L;Funktionsergänzung L+L;BU 49 Hauptfunktionstyp;BU 49 Hauptfunktionsnummer;BU 49 Funktionsergänzung;Zusatzinformation - Art 1;Zusatzinformation- Inhalt 1;Zusatzinformation - Art 2;Zusatzinformation- Inhalt 2;Zusatzinformation - Art 3;Zusatzinformation- Inhalt 3;Zusatzinformation - Art 4;Zusatzinformation- Inhalt 4;Zusatzinformation - Art 5;Zusatzinformation- Inhalt 5;Zusatzinformation - Art 6;Zusatzinformation- Inhalt 6;Zusatzinformation - Art 7;Zusatzinformation- Inhalt 7;Zusatzinformation - Art 8;Zusatzinformation- Inhalt 8;Zusatzinformation - Art 9;Zusatzinformation- Inhalt 9;Zusatzinformation - Art 10;Zusatzinformation- Inhalt 10;Zusatzinformation - Art 11;Zusatzinformation- Inhalt 11;Zusatzinformation - Art 12;Zusatzinformation- Inhalt 12;Zusatzinformation - Art 13;Zusatzinformation- Inhalt 13;Zusatzinformation - Art 14;Zusatzinformation- Inhalt 14;Zusatzinformation - Art 15;Zusatzinformation- Inhalt 15;Zusatzinformation - Art 16;Zusatzinformation- Inhalt 16;Zusatzinformation - Art 17;Zusatzinformation- Inhalt 17;Zusatzinformation - Art 18;Zusatzinformation- Inhalt 18;Zusatzinformation - Art 19;Zusatzinformation- Inhalt 19;Zusatzinformation - Art 20;Zusatzinformation- Inhalt 20;Stück;Gewicht;Zahlweise;Forderungsart;Veranlagungsjahr;Zugeordnete Fälligkeit;Skontotyp;Auftragsnummer;Buchungstyp;USt-Schlüssel (Anzahlungen);EU-Land (Anzahlungen);Sachverhalt L+L (Anzahlungen);EU-Steuersatz (Anzahlungen);Erlöskonto (Anzahlungen);Herkunft-Kz;Buchungs GUID;KOST-Datum;SEPA-Mandatsreferenz;Skontosperre;Gesellschaftername;Beteiligtennummer;Identifikationsnummer;Zeichnernummer;Postensperre bis;Bezeichnung SoBil-Sachverhalt;Kennzeichen SoBil-Buchung;Festschreibung;Leistungsdatum;Datum Zuord. Steuerperiode;Fälligkeit;Generalumkehr (GU);Steuersatz;Land;Abrechnungsreferenz;BVV-Position;EU-Land u. UStID (Ursprung);EU-Steuersatz (Ursprung);Abw. Skontokonto'.split(';');
-  const DATEV_KONTEN = {
-    '03': { kasse: '1000', bank: '1200', erloese7: '8300', erloese19: '8400', erloeseKU: '8195',
-      ware7: '3300', ware19: '3400', ware0: '3200', verpackung: '4710', miete: '4210', kraftstoff: '4530', sonstiges: '4900' },
-    '04': { kasse: '1600', bank: '1800', erloese7: '4300', erloese19: '4400', erloeseKU: '4185',
-      ware7: '5300', ware19: '5400', ware0: '5200', verpackung: '6710', miete: '6310', kraftstoff: '6530', sonstiges: '6300' }
-  };
-  const DATEV_KONTEN_LABELS = [
-    ['kasse', 'Kasse (Bar)'], ['bank', 'Bank (Karte)'], ['erloese7', 'Erlöse 7 % (Automatik)'], ['erloese19', 'Erlöse 19 % (Automatik)'],
-    ['erloeseKU', 'Erlöse Kleinunternehmer (§ 19 UStG)'], ['ware7', 'Wareneingang 7 % (Automatik)'], ['ware19', 'Wareneingang 19 % (Automatik)'],
-    ['ware0', 'Wareneingang ohne Vorsteuer'], ['verpackung', 'Verpackungsmaterial'], ['miete', 'Miete'], ['kraftstoff', 'Kraftstoff'], ['sonstiges', 'Sonstiges']
-  ];
-  function datevKonten(skr, custom) {
-    const base = Object.assign({}, DATEV_KONTEN[skr] || DATEV_KONTEN['03']);
-    if (custom) Object.keys(base).forEach(k => { if (custom[k] && /^\d{4,8}$/.test(String(custom[k]).trim())) base[k] = String(custom[k]).trim(); });
-    return base;
-  }
-  const dq = t => '"' + String(t == null ? '' : t).replace(/[\r\n;]+/g, ' ').replace(/"/g, '""') + '"';
-  const pad2 = n => String(n).padStart(2, '0');
-  function lastDay(y, m) { return new Date(+y, +m, 0).getDate(); }
-
-  // Buchungen: Einnahmen je Tag -> Kasse (Bar) / Bank (Karte) an Erlöskonto je Steuersatz.
-  // Bar/Karte werden anteilig auf 7 %/19 % verteilt (Z-Bon trennt Zahlungsart und Steuersatz nicht).
-  // Ausgaben -> Aufwandskonto an Kasse (Standard) oder Bank; BU-Schlüssel nur bei Konten ohne Automatik.
-  function datevBuchungen(data, jahr, art, wert, opt) {
-    opt = opt || {};
-    const skr = opt.skr === '04' ? '04' : '03';
-    const K = datevKonten(skr, opt.konten);
-    const klein = !!opt.klein;
-    const ausGegen = opt.ausgabenGegen === 'bank' ? K.bank : K.kasse;
-    const p = periodInfo(jahr, art, wert);
-    const rows = [];
-    const items = [];
-    data.einnahmen.filter(e => p.inP(e.datum)).forEach(e => items.push({ t: 'E', d: e.datum, x: e }));
-    data.ausgaben.filter(a => p.inP(a.datum)).forEach(a => items.push({ t: 'A', d: a.datum, x: a }));
-    items.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.t === b.t ? 0 : a.t === 'E' ? -1 : 1));
-    const push = (betrag, sh, konto, gegen, bu, datum, beleg, text) => {
-      betrag = r2(Math.abs(betrag));
-      if (!(betrag > 0)) return;
-      const r = Array(DATEV_COLS.length).fill('');
-      r[0] = csvNum(betrag);
-      r[1] = dq(sh);
-      r[6] = konto;
-      r[7] = gegen;
-      r[8] = dq(bu || '');
-      r[9] = datum.slice(8, 10) + datum.slice(5, 7);
-      r[10] = dq(beleg.slice(0, 36));
-      r[13] = dq(text.slice(0, 60));
-      rows.push(r);
-    };
-    items.forEach(it => {
-      const d = it.d, ttmm = d.slice(8, 10) + '.' + d.slice(5, 7) + '.';
-      if (it.t === 'E') {
-        const e = it.x;
-        const b7 = e.b7 || 0, b19 = e.b19 || 0, umsatz = r2(b7 + b19);
-        let bar = e.bar || 0, karte = e.karte || 0, zahl = bar + karte;
-        if (zahl <= 0) { bar = umsatz; zahl = umsatz; }
-        const anteilBar = zahl > 0 ? bar / zahl : 1;
-        const teile = klein ? [['', r2(b7 + b19), K.erloeseKU]] : [['7', b7, K.erloese7], ['19', b19, K.erloese19]];
-        teile.forEach(([satz, b, erloes]) => {
-          if (!(b > 0)) return;
-          const teilBar = r2(b * anteilBar), teilKarte = r2(b - teilBar);
-          const st = klein ? '' : ' ' + satz + ' %';
-          push(teilBar, 'S', K.kasse, erloes, '', d, 'ZB-' + d.replace(/-/g, ''), 'Tageseinnahmen bar' + st + ' ' + ttmm);
-          push(teilKarte, 'S', K.bank, erloes, '', d, 'ZB-' + d.replace(/-/g, ''), 'Tageseinnahmen Karte' + st + ' ' + ttmm);
-        });
-      } else {
-        const a = it.x, kat = KATS.includes(a.kategorie) ? a.kategorie : 'Sonstiges', satz = +a.satz || 0;
-        let konto, bu = '';
-        if (kat === 'Ware') konto = klein || satz === 0 ? K.ware0 : (satz === 7 ? K.ware7 : K.ware19);
-        else {
-          konto = K[{ Verpackung: 'verpackung', Miete: 'miete', Kraftstoff: 'kraftstoff' }[kat] || 'sonstiges'];
-          if (!klein) bu = satz === 7 ? '8' : satz === 19 ? '9' : '';
-        }
-        const lief = (a.lieferant || '').trim();
-        push(a.brutto || 0, 'S', konto, ausGegen, bu, d, 'A-' + d.replace(/-/g, ''), lief ? lief + ' - ' + kat : 'Ausgabe ' + kat);
-      }
-    });
-    return { rows, zeitraum: p.label, von: p.jahr + pad2(p.von) + '01', bis: p.jahr + pad2(p.bis) + pad2(lastDay(p.jahr, p.bis)), skr };
-  }
-
-  function datevEXTF(data, jahr, art, wert, opt, now) {
-    opt = opt || {};
-    now = now || new Date();
-    const b = datevBuchungen(data, jahr, art, wert, opt);
-    const ts = now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + pad2(now.getHours()) + pad2(now.getMinutes()) + pad2(now.getSeconds()) + '000';
-    const num = v => /^\d+$/.test(String(v || '').trim()) ? String(v).trim() : '';
-    const head = ['"EXTF"', '700', '21', '"Buchungsstapel"', '13', ts, '', '"HB"', dq('Hofladen-Buch'), '""',
-      num(opt.berater), num(opt.mandant), String(jahr) + '0101', '4', b.von, b.bis, dq(('Buchungsstapel ' + b.zeitraum).slice(0, 30)), '""',
-      '1', '0', '0', '"EUR"', '""', '""', '', '', dq(b.skr), '', '', '""', '""'];
-    const lines = [head.join(';'), DATEV_COLS.join(';')].concat(b.rows.map(r => r.join(';')));
-    return { text: lines.join('\r\n') + '\r\n', anzahl: b.rows.length, zeitraum: b.zeitraum, skr: b.skr };
-  }
-
-  // Windows-1252 (ANSI): Latin-1 direkt, Sonderzeichen 0x80-0x9F per Tabelle, Rest '?'
-  const CP1252_EXTRA = { 0x20AC: 0x80, 0x201A: 0x82, 0x0192: 0x83, 0x201E: 0x84, 0x2026: 0x85, 0x2020: 0x86, 0x2021: 0x87,
-    0x02C6: 0x88, 0x2030: 0x89, 0x0160: 0x8A, 0x2039: 0x8B, 0x0152: 0x8C, 0x017D: 0x8E, 0x2018: 0x91, 0x2019: 0x92,
-    0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2013: 0x96, 0x2014: 0x97, 0x02DC: 0x98, 0x2122: 0x99, 0x0161: 0x9A,
-    0x203A: 0x9B, 0x0153: 0x9C, 0x017E: 0x9E, 0x0178: 0x9F };
-  function toCp1252(str) {
-    const out = [];
-    for (const ch of String(str)) {
-      const c = ch.codePointAt(0);
-      if (c < 0x80 || (c >= 0xA0 && c <= 0xFF)) out.push(c);
-      else if (CP1252_EXTRA[c] != null) out.push(CP1252_EXTRA[c]);
-      else out.push(0x3F);
-    }
-    return new Uint8Array(out);
-  }
-
-  const Logic = { parseNum, splitVat, einCalc, ausCalc, monthSummary, toCSV, validData, beispielDaten, r2,
-    periodInfo, ustva, euer, ustvaCSV, euerCSV, volleEuro, DOK_FUSS,
-    DATEV_COLS, DATEV_KONTEN, DATEV_KONTEN_LABELS, datevKonten, datevBuchungen, datevEXTF, toCp1252 };
-  if (typeof module !== 'undefined' && module.exports) module.exports = Logic;
-  if (typeof document === 'undefined') return;
-
-  // ---------- UI ----------
   const $ = id => document.getElementById(id);
   const eur = n => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(n || 0);
   const today = () => { const t = new Date(); return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); };
-  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+  const fmtDe = n => { const x = typeof n === 'number' ? n : parseNum(n); return isFinite(x) ? x.toFixed(2).replace('.', ',') : ''; };
+  const fmtQty = n => {
+    const x = Number(n);
+    if (!isFinite(x)) return '';
+    if (Math.abs(x - Math.round(x)) < 1e-9) return String(Math.round(x));
+    return String(Math.round(x * 1000) / 1000).replace('.', ',');
+  };
 
   let data = load();
-  function load() {
-    try { const o = JSON.parse(localStorage.getItem(KEY)); if (validData(o)) { if (!o.settings) o.settings = {}; return o; } } catch (e) {}
-    return { version: 1, einnahmen: [], ausgaben: [], settings: {} };
-  }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { alert('Speichern nicht möglich: ' + e.message); } }
+  let editor = null;
+  let blattRec = null;
+  let pdfBatch = [];
+  let pdfjsPromise = null;
 
-  // Tabs
+  function load() {
+    try {
+      const o = JSON.parse(localStorage.getItem(KEY));
+      if (validData(o)) return normalizeData(o);
+    } catch (e) { /* leere Anlage */ }
+    return normalizeData({ version: 2, einnahmen: [], ausgaben: [], settings: {} });
+  }
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(data)); }
+    catch (e) { alert('Speichern nicht möglich: ' + e.message); }
+  }
+  function settings() { if (!data.settings) data.settings = {}; return data.settings; }
+  function betrieb() { const st = settings(); if (!st.betrieb) st.betrieb = defaultBetrieb(); return st.betrieb; }
+  function datevSettings() {
+    const st = settings();
+    if (!st.datev) st.datev = {};
+    const dv = st.datev;
+    if (!dv.skr) dv.skr = '03';
+    if (!dv.konten) dv.konten = {};
+    if (!dv.debitorModus) dv.debitorModus = 'kunde';
+    if (!dv.debitorBasis) dv.debitorBasis = '10000';
+    if (!dv.encoding) dv.encoding = 'cp1252';
+    if (!dv.ausgabenGegen) dv.ausgabenGegen = 'kasse';
+    return dv;
+  }
+  function kategorieVon(a) {
+    if (!a) return 'Ware';
+    if (a.kategorie) return a.kategorie;
+    return a.art === 'pfand' ? 'Leergut' : 'Ware';
+  }
+
+  function zeige(tab) {
+    const b = document.querySelector('.tab[data-tab="' + tab + '"]');
+    if (b) b.click();
+  }
   document.querySelectorAll('.tab').forEach(b => b.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach(x => x.classList.toggle('active', x === b));
-    document.querySelectorAll('.panel').forEach(p => p.hidden = p.id !== 'tab-' + b.dataset.tab);
-    if (b.dataset.tab === 'monat') renderMonat();
+    document.querySelectorAll('.panel').forEach(p => { p.hidden = p.id !== 'tab-' + b.dataset.tab; });
+    if (b.dataset.tab === 'uebersicht') renderUebersicht();
+    if (b.dataset.tab === 'rechnungen') renderRechnungsliste();
+    if (b.dataset.tab === 'stammdaten') { renderKunden(); renderArtikel(); }
+    if (b.dataset.tab === 'abschluss') { fillDatev(); renderAbschluss(); }
+    if (b.dataset.tab === 'pdf') { fillDatev(); pdfSchritt(); }
+  }));
+  document.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => zeige(b.dataset.goto)));
+  document.querySelectorAll('[data-sub]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-sub]').forEach(x => x.classList.toggle('active', x === b));
+    $('kasse-ein').hidden = b.dataset.sub !== 'ein';
+    $('kasse-aus').hidden = b.dataset.sub !== 'aus';
   }));
 
-  // ----- Tageseinnahmen -----
+  function download(name, payload, type) {
+    const blob = new Blob([payload], { type: type || 'application/octet-stream' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 800);
+  }
+  function downloadDatev(name, text) {
+    if (datevSettings().encoding === 'utf8') download(name, '\uFEFF' + text, 'text/csv;charset=utf-8');
+    else download(name, toCp1252(text), 'text/csv');
+  }
+
+  // ---------- Kasse ----------
   $('ein-datum').value = today();
+  $('aus-datum').value = today();
   function readEin() {
-    return { datum: $('ein-datum').value, bar: parseNum($('ein-bar').value), karte: parseNum($('ein-karte').value),
-      b7: parseNum($('ein-b7').value), b19: parseNum($('ein-b19').value) };
+    return {
+      datum: $('ein-datum').value, bar: parseNum($('ein-bar').value), karte: parseNum($('ein-karte').value),
+      b7: parseNum($('ein-b7').value), b19: parseNum($('ein-b19').value)
+    };
   }
   function previewEin() {
     const e = readEin(), c = einCalc(e);
     $('ein-calc').innerHTML = 'Brutto gesamt: <b>' + eur(c.brutto) + '</b> · Netto: <b>' + eur(c.netto) + '</b> · USt 7 %: <b>' + eur(c.ust7) +
-      '</b> · USt 19 %: <b>' + eur(c.ust19) + '</b> · USt gesamt: <b>' + eur(c.ust) + '</b> · Bar + Karte: <b>' + eur(c.zahlung) + '</b>';
+      '</b> · USt 19 %: <b>' + eur(c.ust19) + '</b> · Bar + Karte: <b>' + eur(c.zahlung) + '</b>';
     const w = $('ein-warn');
-    if ([e.bar, e.karte, e.b7, e.b19].some(isNaN)) { w.hidden = false; w.textContent = 'Bitte nur Zahlen eingeben (z. B. 123,45).'; }
-    else if (c.brutto > 0 && Math.abs(c.zahlung - c.brutto) >= 0.01) { w.hidden = false; w.textContent = 'Hinweis: Bar + Karte (' + eur(c.zahlung) + ') stimmt nicht mit dem Brutto-Umsatz (' + eur(c.brutto) + ') überein. Bitte prüfen.'; }
+    if ([e.bar, e.karte, e.b7, e.b19].some(Number.isNaN)) { w.hidden = false; w.textContent = 'Bitte nur Zahlen eingeben (z. B. 123,45).'; }
+    else if (c.brutto > 0 && Math.abs(c.zahlung - c.brutto) >= 0.01) { w.hidden = false; w.textContent = 'Hinweis: Bar + Karte (' + eur(c.zahlung) + ') stimmt nicht mit dem Brutto-Umsatz (' + eur(c.brutto) + ') überein.'; }
     else w.hidden = true;
   }
   ['ein-bar', 'ein-karte', 'ein-b7', 'ein-b19'].forEach(id => $(id).addEventListener('input', previewEin));
-
   function resetEin() {
-    $('ein-id').value = ''; ['ein-bar', 'ein-karte', 'ein-b7', 'ein-b19'].forEach(id => $(id).value = '');
-    $('ein-datum').value = today(); $('ein-save').textContent = 'Tag speichern'; $('ein-cancel').hidden = true; previewEin();
+    $('ein-id').value = '';
+    ['ein-bar', 'ein-karte', 'ein-b7', 'ein-b19'].forEach(id => { $(id).value = ''; });
+    $('ein-datum').value = today();
+    $('ein-save').textContent = 'Tag speichern';
+    $('ein-cancel').hidden = true;
+    previewEin();
   }
   $('form-ein').addEventListener('submit', ev => {
     ev.preventDefault();
     const e = readEin();
     if (!e.datum) return alert('Bitte ein Datum wählen.');
-    if ([e.bar, e.karte, e.b7, e.b19].some(isNaN)) return alert('Bitte nur Zahlen eingeben (z. B. 123,45).');
+    if ([e.bar, e.karte, e.b7, e.b19].some(Number.isNaN)) return alert('Bitte nur Zahlen eingeben (z. B. 123,45).');
     const id = $('ein-id').value;
     const dup = data.einnahmen.find(x => x.datum === e.datum && x.id !== id);
     if (dup && !confirm('Für dieses Datum gibt es schon einen Eintrag. Trotzdem speichern?')) return;
@@ -395,26 +136,23 @@
     save(); resetEin(); renderAll();
   });
   $('ein-cancel').addEventListener('click', resetEin);
-
   function renderEin() {
-    const tb = $('tbl-ein').querySelector('tbody'); tb.innerHTML = '';
+    const tb = $('tbl-ein').querySelector('tbody');
     const list = data.einnahmen.slice().sort((a, b) => b.datum.localeCompare(a.datum));
-    if (!list.length) { tb.innerHTML = '<tr><td colspan="8" class="txt">Noch keine Tageseinnahmen erfasst.</td></tr>'; return; }
-    list.forEach(e => {
+    if (!list.length) { tb.innerHTML = '<tr><td colspan="8" class="txt">Noch keine Tageseinnahmen.</td></tr>'; return; }
+    tb.innerHTML = list.map(e => {
       const c = einCalc(e);
-      const tr = document.createElement('tr');
-      tr.innerHTML = '<td>' + deDate(e.datum) + (e.beispiel ? '<span class="bsp">Beispiel</span>' : '') + '</td><td>' + eur(e.bar) + '</td><td>' + eur(e.karte) +
+      return '<tr><td>' + deDate(e.datum) + (e.beispiel ? '<span class="bsp">Beispiel</span>' : '') + '</td><td>' + eur(e.bar) + '</td><td>' + eur(e.karte) +
         '</td><td>' + eur(e.b7) + '</td><td>' + eur(e.b19) + '</td><td>' + eur(c.netto) + '</td><td>' + eur(c.ust) + '</td>' +
-        '<td class="act"><button type="button" data-edit="' + e.id + '">Bearbeiten</button><button type="button" data-del="' + e.id + '">Löschen</button></td>';
-      tb.appendChild(tr);
-    });
+        '<td class="act"><button type="button" data-edit="' + e.id + '">Bearbeiten</button><button type="button" data-del="' + e.id + '">Löschen</button></td></tr>';
+    }).join('');
     tb.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => {
       const e = data.einnahmen.find(x => x.id === b.dataset.edit); if (!e) return;
       $('ein-id').value = e.id; $('ein-datum').value = e.datum;
       const f = n => n ? String(n).replace('.', ',') : '';
       $('ein-bar').value = f(e.bar); $('ein-karte').value = f(e.karte); $('ein-b7').value = f(e.b7); $('ein-b19').value = f(e.b19);
       $('ein-save').textContent = 'Änderungen speichern'; $('ein-cancel').hidden = false; previewEin();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      zeige('kasse'); window.scrollTo({ top: 0, behavior: 'smooth' });
     }));
     tb.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
       if (!confirm('Diesen Tag wirklich löschen?')) return;
@@ -422,18 +160,18 @@
     }));
   }
 
-  // ----- Ausgaben -----
-  $('aus-datum').value = today();
   function readAus() {
-    return { datum: $('aus-datum').value, lieferant: $('aus-lief').value.trim(), kategorie: $('aus-kat').value,
-      brutto: parseNum($('aus-brutto').value), satz: parseInt($('aus-satz').value, 10) };
+    return {
+      datum: $('aus-datum').value, lieferant: $('aus-lief').value.trim(), kategorie: $('aus-kat').value,
+      brutto: parseNum($('aus-brutto').value), satz: parseInt($('aus-satz').value, 10)
+    };
   }
   function previewAus() {
     const a = readAus(), c = ausCalc(a);
-    $('aus-calc').innerHTML = isNaN(a.brutto) ? 'Bitte nur Zahlen eingeben (z. B. 12,34).' :
+    $('aus-calc').innerHTML = Number.isNaN(a.brutto) ? 'Bitte nur Zahlen eingeben (z. B. 12,34).' :
       'Netto: <b>' + eur(c.netto) + '</b> · Vorsteuer: <b>' + eur(c.ust) + '</b>';
   }
-  ['aus-brutto'].forEach(id => $(id).addEventListener('input', previewAus));
+  $('aus-brutto').addEventListener('input', previewAus);
   $('aus-satz').addEventListener('change', previewAus);
   function resetAus() {
     $('aus-id').value = ''; $('aus-lief').value = ''; $('aus-brutto').value = ''; $('aus-datum').value = today();
@@ -443,33 +181,31 @@
     ev.preventDefault();
     const a = readAus();
     if (!a.datum) return alert('Bitte ein Datum wählen.');
-    if (isNaN(a.brutto) || a.brutto <= 0) return alert('Bitte einen Betrag größer als 0 eingeben.');
+    if (Number.isNaN(a.brutto) || a.brutto <= 0) return alert('Bitte einen Betrag größer als 0 eingeben.');
     const id = $('aus-id').value;
     if (id) { const x = data.ausgaben.find(x => x.id === id); Object.assign(x, a); delete x.beispiel; }
     else data.ausgaben.push(Object.assign({ id: uid() }, a));
     save(); resetAus(); renderAll();
   });
   $('aus-cancel').addEventListener('click', resetAus);
-  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
-
   function renderAus() {
-    const tb = $('tbl-aus').querySelector('tbody'); tb.innerHTML = '';
+    const tb = $('tbl-aus').querySelector('tbody');
     const list = data.ausgaben.slice().sort((a, b) => b.datum.localeCompare(a.datum));
-    if (!list.length) { tb.innerHTML = '<tr><td colspan="8" class="txt">Noch keine Ausgaben erfasst.</td></tr>'; return; }
-    list.forEach(a => {
+    if (!list.length) { tb.innerHTML = '<tr><td colspan="8" class="txt">Noch keine Ausgaben.</td></tr>'; return; }
+    tb.innerHTML = list.map(a => {
       const c = ausCalc(a);
-      const tr = document.createElement('tr');
-      tr.innerHTML = '<td>' + deDate(a.datum) + (a.beispiel ? '<span class="bsp">Beispiel</span>' : '') + '</td><td class="txt">' + esc(a.lieferant) +
+      return '<tr><td>' + deDate(a.datum) + (a.beispiel ? '<span class="bsp">Beispiel</span>' : '') + '</td><td class="txt">' + esc(a.lieferant) +
         '</td><td class="txt">' + esc(a.kategorie) + '</td><td>' + eur(a.brutto) + '</td><td>' + a.satz + ' %</td><td>' + eur(c.netto) + '</td><td>' + eur(c.ust) + '</td>' +
-        '<td class="act"><button type="button" data-edit="' + a.id + '">Bearbeiten</button><button type="button" data-del="' + a.id + '">Löschen</button></td>';
-      tb.appendChild(tr);
-    });
+        '<td class="act"><button type="button" data-edit="' + a.id + '">Bearbeiten</button><button type="button" data-del="' + a.id + '">Löschen</button></td></tr>';
+    }).join('');
     tb.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => {
       const a = data.ausgaben.find(x => x.id === b.dataset.edit); if (!a) return;
-      $('aus-id').value = a.id; $('aus-datum').value = a.datum; $('aus-lief').value = a.lieferant || ''; $('aus-kat').value = a.kategorie || 'Sonstiges';
+      $('aus-id').value = a.id; $('aus-datum').value = a.datum; $('aus-lief').value = a.lieferant || '';
+      $('aus-kat').value = a.kategorie || 'Sonstiges';
       $('aus-brutto').value = String(a.brutto).replace('.', ','); $('aus-satz').value = String(a.satz);
       $('aus-save').textContent = 'Änderungen speichern'; $('aus-cancel').hidden = false; previewAus();
-      document.querySelector('.tab[data-tab="ausgaben"]').click();
+      zeige('kasse');
+      document.querySelector('[data-sub="aus"]').click();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }));
     tb.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
@@ -478,112 +214,75 @@
     }));
   }
 
-  // ----- Monatsübersicht -----
+  // ---------- Übersicht ----------
   $('monat').value = today().slice(0, 7);
   $('csv-monat').value = today().slice(0, 7);
-  $('monat').addEventListener('change', renderMonat);
-
-  function renderMonat() {
+  $('monat').addEventListener('change', renderUebersicht);
+  function renderUebersicht() {
     const m = $('monat').value || today().slice(0, 7);
     const s = monthSummary(data, m);
     const card = (t, v, big) => '<div class="card' + (big ? ' big' : '') + '"><div class="t">' + t + '</div><div class="v">' + v + '</div></div>';
     $('mon-cards').innerHTML =
       (s.beispiel ? '<div class="card"><span class="bsp">Enthält Beispieldaten</span></div>' : '') +
-      card('Einnahmen brutto (' + s.tage + ' Tage)', eur(s.einBrutto)) +
+      card('Einnahmen brutto', eur(s.einBrutto), true) +
+      card('davon Rechnungen (' + s.rgAnzahl + ')', eur(s.rgBrutto)) +
       card('Einnahmen netto', eur(s.einNetto)) +
-      card('Ausgaben brutto (' + s.belege + ' Belege)', eur(s.ausBrutto)) +
-      card('Ausgaben netto', eur(s.ausNetto)) +
-      card('Ergebnis netto (Einnahmen − Ausgaben)', eur(s.ergebnisNetto), true) +
+      card('Ausgaben brutto (' + s.belege + ')', eur(s.ausBrutto)) +
+      card('Ergebnis netto', eur(s.ergebnisNetto), true) +
       card('Umsatzsteuer 7 %', eur(s.ust7)) +
       card('Umsatzsteuer 19 %', eur(s.ust19)) +
-      card('Umsatzsteuer gesamt', eur(s.ust)) +
       card('Vorsteuer', eur(s.vorsteuer)) +
-      card(s.zahllast >= 0 ? 'Zahllast (USt − Vorsteuer)' : 'Erstattung (Vorsteuer − USt)', eur(Math.abs(s.zahllast)), true);
+      card(s.zahllast >= 0 ? 'Zahllast' : 'Erstattung', eur(Math.abs(s.zahllast)), true);
+    const offen = (data.rechnungen || []).filter(r => r.status === 'offen')
+      .slice().sort((a, b) => String(a.datum).localeCompare(String(b.datum)));
+    if (!offen.length) $('offen-liste').innerHTML = '<p class="leer">Keine offenen Rechnungen.</p>';
+    else {
+      const summe = offen.reduce((a, r) => a + (rechnungWerte(r).brutto || 0), 0);
+      $('offen-liste').innerHTML = '<p><b>' + offen.length + '</b> offen · <b>' + eur(summe) + '</b></p>' +
+        offen.slice(0, 8).map(r => '<div class="offen-karte"><div><b>' + esc(r.nummer) + '</b> · ' + esc(r.kundeName || '') +
+          '<br><span class="hint">' + deDate(r.datum) + '</span></div><div><b>' + eur(rechnungWerte(r).brutto) +
+          '</b> <button type="button" data-offen="' + esc(r.id) + '">Öffnen</button></div></div>').join('') +
+        (offen.length > 8 ? '<p class="hint">Weitere stehen unter Rechnungen, Filter „Offen“.</p>' : '');
+      $('offen-liste').querySelectorAll('[data-offen]').forEach(b => b.addEventListener('click', () => oeffneRechnung(b.dataset.offen)));
+    }
     drawChart(m);
+    const b = betrieb();
+    $('brand-sub').textContent = (b.name || 'Hofladen') + ' · alles bleibt auf diesem Gerät';
   }
-
   function drawChart(m) {
     const svg = $('chart');
     const [y, mo] = m.split('-').map(Number);
     const days = new Date(y, mo, 0).getDate();
     const ein = Array(days + 1).fill(0), aus = Array(days + 1).fill(0);
     data.einnahmen.filter(e => inMonth(e.datum, m)).forEach(e => { ein[+e.datum.slice(8, 10)] += einCalc(e).brutto; });
+    (data.rechnungen || []).filter(r => r.status !== 'storniert' && inMonth(r.datum, m)).forEach(r => {
+      ein[+String(r.datum).slice(8, 10)] += rechnungWerte(r).brutto;
+    });
     data.ausgaben.filter(a => inMonth(a.datum, m)).forEach(a => { aus[+a.datum.slice(8, 10)] += a.brutto || 0; });
     const max = Math.max(1, ...ein, ...aus);
-    const W = 800, H = 300, L = 70, R = 10, T = 14, B = 34;
+    const W = 800, H = 300, L = 78, R = 10, T = 14, B = 34;
     const pw = W - L - R, ph = H - T - B, step = pw / days;
     let out = '';
-    const ticks = 4;
-    for (let i = 0; i <= ticks; i++) {
-      const v = max * i / ticks, yy = T + ph - ph * i / ticks;
+    for (let i = 0; i <= 4; i++) {
+      const v = max * i / 4, yy = T + ph - ph * i / 4;
       out += '<line x1="' + L + '" y1="' + yy + '" x2="' + (W - R) + '" y2="' + yy + '" stroke="#e3dfd4"/>';
       out += '<text x="' + (L - 6) + '" y="' + (yy + 4) + '" text-anchor="end" font-size="12" fill="#555">' + Math.round(v).toLocaleString('de-DE') + ' €</text>';
     }
     for (let d = 1; d <= days; d++) {
       const x0 = L + (d - 1) * step, bw = step * 0.38;
       const he = ph * ein[d] / max, ha = ph * aus[d] / max;
-      if (ein[d]) out += '<rect x="' + (x0 + step * 0.1) + '" y="' + (T + ph - he) + '" width="' + bw + '" height="' + he + '" fill="#2f6b3a"><title>' + d + '. Einnahmen ' + eur(ein[d]) + '</title></rect>';
+      if (ein[d]) out += '<rect x="' + (x0 + step * 0.1) + '" y="' + (T + ph - he) + '" width="' + bw + '" height="' + he + '" fill="#1f6b3a"><title>' + d + '. Einnahmen ' + eur(ein[d]) + '</title></rect>';
       if (aus[d]) out += '<rect x="' + (x0 + step * 0.52) + '" y="' + (T + ph - ha) + '" width="' + bw + '" height="' + ha + '" fill="#c98a2b"><title>' + d + '. Ausgaben ' + eur(aus[d]) + '</title></rect>';
       if (d === 1 || d % 2 === 1) out += '<text x="' + (x0 + step / 2) + '" y="' + (H - 12) + '" text-anchor="middle" font-size="11" fill="#555">' + d + '</text>';
     }
     svg.innerHTML = out;
   }
 
-  // ----- Export / Backup -----
-  function download(name, text, type) {
-    const blob = new Blob([text], { type });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob); a.download = name;
-    document.body.appendChild(a); a.click();
-    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
-  }
-  const msg = t => { $('export-msg').textContent = t; };
-  $('btn-csv').addEventListener('click', () => {
-    const m = $('csv-monat').value || today().slice(0, 7);
-    download('hofladen-buch_' + m + '.csv', toCSV(data, m), 'text/csv;charset=utf-8');
-    msg('CSV für ' + m + ' erstellt.');
-  });
-  $('btn-backup').addEventListener('click', () => {
-    download('hofladen-buch_backup_' + today() + '.json', JSON.stringify(Object.assign({ app: 'hofladen-buch' }, data), null, 2), 'application/json');
-    msg('Backup gespeichert.');
-  });
-  $('file-import').addEventListener('change', ev => {
-    const f = ev.target.files[0]; if (!f) return;
-    const rd = new FileReader();
-    rd.onload = () => {
-      try {
-        const o = JSON.parse(rd.result);
-        if (!validData(o)) throw new Error('Format');
-        if (!confirm('Aktuelle Daten auf diesem Gerät durch das Backup ersetzen?')) return;
-        data = { version: 1, einnahmen: o.einnahmen, ausgaben: o.ausgaben, settings: (o.settings && typeof o.settings === 'object') ? o.settings : {} };
-        fillSettings();
-        save(); renderAll(); msg('Backup geladen.');
-      } catch (e) { alert('Diese Datei ist kein gültiges Backup.'); }
-      ev.target.value = '';
-    };
-    rd.readAsText(f);
-  });
-  $('btn-beispiel').addEventListener('click', () => {
-    const m = $('csv-monat').value || today().slice(0, 7);
-    if ((data.einnahmen.length || data.ausgaben.length) && !confirm('Beispieldaten zu den vorhandenen Daten hinzufügen?')) return;
-    const b = beispielDaten(m);
-    data.einnahmen = data.einnahmen.concat(b.einnahmen.map(x => Object.assign({}, x, { id: uid() })));
-    data.ausgaben = data.ausgaben.concat(b.ausgaben.map(x => Object.assign({}, x, { id: uid() })));
-    $('monat').value = m;
-    save(); renderAll(); msg('Beispieldaten für ' + m + ' geladen (frei erfunden).');
-  });
-  $('btn-clear').addEventListener('click', () => {
-    if (!confirm('Wirklich ALLE Daten auf diesem Gerät löschen? Vorher ggf. ein Backup speichern.')) return;
-    data = { version: 1, einnahmen: [], ausgaben: [], settings: data.settings || {} }; save(); renderAll(); msg('Alle Daten gelöscht.');
-  });
-
-
-  // ----- Abschluss / Dokumente -----
+  // ---------- Abschluss / DATEV ----------
   const heuteDe = () => deDate(today());
-  function settings() { if (!data.settings) data.settings = {}; return data.settings; }
   function jahreListe() {
     const ys = new Set([String(new Date().getFullYear())]);
-    data.einnahmen.concat(data.ausgaben).forEach(x => { if (x.datum) ys.add(x.datum.slice(0, 4)); });
+    data.einnahmen.concat(data.ausgaben, data.rechnungen || []).forEach(x => { if (x && x.datum) ys.add(String(x.datum).slice(0, 4)); });
     return Array.from(ys).sort();
   }
   function fillJahre() {
@@ -594,12 +293,6 @@
     sel.value = ys.includes(cur) ? cur : String(new Date().getFullYear());
     if (!sel.value) sel.value = ys[ys.length - 1];
   }
-  function fillSettings() {
-    const st = settings();
-    $('set-firma').value = st.firma || '';
-    $('set-stnr').value = st.stnr || '';
-    $('set-klein').checked = !!st.klein;
-  }
   function dokAuswahl() {
     const z = $('dok-zeitraum').value || 'm1';
     return { dok: $('dok-art').value, jahr: $('dok-jahr').value, art: z[0] === 'q' ? 'quartal' : z[0] === 'y' ? 'jahr' : 'monat', wert: +z.slice(1) || 1 };
@@ -607,7 +300,6 @@
   let dokCSV = '', dokName = '';
   const eurK = n => new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n || 0) + ' €';
   const vollK = n => new Intl.NumberFormat('de-DE').format(n || 0) + ' €';
-
   function dokKopfHtml(titel, zeitraum) {
     const st = settings();
     return '<h2>' + esc(titel) + '</h2><div class="dok-kopf">' +
@@ -616,21 +308,19 @@
       '<div><span>Name / Firma:</span> <b>' + (st.firma ? esc(st.firma) : '______________________') + '</b></div>' +
       '<div><span>Steuernummer:</span> <b>' + (st.stnr ? esc(st.stnr) : '______________________') + '</b></div></div>';
   }
-  const dokFussHtml = () => '<div class="dok-fuss">' + esc(Logic.DOK_FUSS) + '</div>';
-  const bspHtml = b => b ? '<div class="bsp-banner">Enthält Beispieldaten (frei erfunden)</div>' : '';
-
+  const dokFussHtml = () => '<div class="dok-fuss">' + esc(DOK_FUSS) + ' Enthalten sind Tageseinnahmen, Ausgaben und Rechnungen ohne Storno.</div>';
+  const bspHtml = b => b ? '<div class="bsp-banner">Enthält Beispieldaten</div>' : '';
   function renderAbschluss() {
     fillJahre();
     const st = settings(), a = dokAuswahl(), klein = !!st.klein;
     const euerModus = a.dok === 'euer';
     $('dok-zeitraum-wrap').hidden = euerModus;
     $('dok-gez-wrap').hidden = !euerModus || klein;
-    const box = $('dokument');
     let html = '';
     if (!euerModus) {
       if (klein) {
         html = dokKopfHtml('Umsatzsteuer-Voranmeldung', periodInfo(a.jahr, a.art, a.wert).label) +
-          '<p>Kleinunternehmer nach § 19 UStG ist eingestellt: Es wird keine Umsatzsteuer-Voranmeldung erstellt. (Ausnahmen, z. B. bei innergemeinschaftlichem Erwerb, bitte gesondert prüfen.)</p>' + dokFussHtml();
+          '<p>Kleinunternehmer nach § 19 UStG ist eingestellt: Es wird keine Umsatzsteuer-Voranmeldung erstellt.</p>' + dokFussHtml();
         dokCSV = ''; $('btn-dok-csv').disabled = true;
       } else {
         const u = ustva(data, a.jahr, a.art, a.wert, false);
@@ -642,8 +332,7 @@
           '<tr><td><b>66</b></td><td class="l">Vorsteuerbeträge aus Rechnungen von anderen Unternehmern</td><td></td><td>' + eurK(u.kz66) + '</td></tr>' +
           '<tr class="sum"><td><b>83</b></td><td class="l">' + (u.kz83 >= 0 ? 'Verbleibende Umsatzsteuer-Vorauszahlung' : 'Verbleibender Überschuss (Erstattung)') + '</td><td></td><td>' + eurK(Math.abs(u.kz83)) + (u.kz83 < 0 ? ' (Erstattung)' : '') + '</td></tr>' +
           '</tbody></table></div>' +
-          '<p class="dok-hinweis">Bemessungsgrundlagen sind wie in der Voranmeldung auf volle Euro abgerundet (netto genau: 19 % ' + eurK(u.netto19genau) + ', 7 % ' + eurK(u.netto7genau) + '); die Steuer wird daraus mit Cent berechnet. ' +
-          'Die Kennzahlen (Kz) können sich je Jahr ändern – bitte mit dem aktuellen Formular in ELSTER vergleichen. Nur Umsätze und Vorsteuer aus den hier erfassten Einträgen.</p>' + dokFussHtml();
+          '<p class="dok-hinweis">Bemessungsgrundlagen sind auf volle Euro abgerundet (netto genau: 19 % ' + eurK(u.netto19genau) + ', 7 % ' + eurK(u.netto7genau) + '). Kennzahlen mit dem aktuellen ELSTER-Formular vergleichen.</p>' + dokFussHtml();
         dokCSV = ustvaCSV(u, st, heuteDe()); $('btn-dok-csv').disabled = false;
         dokName = 'ust-voranmeldung_' + a.jahr + '_' + a.art + a.wert + '.csv';
       }
@@ -653,50 +342,42 @@
       const e = euer(data, a.jahr, gez, klein);
       const row = (t, v, cls) => '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td class="l">' + esc(t) + '</td><td>' + eurK(v) + '</td></tr>';
       html = dokKopfHtml('Einnahmenüberschussrechnung ' + a.jahr, 'Jahr ' + a.jahr) + bspHtml(e.beispiel) +
-        '<p class="dok-hinweis">Übersicht, angelehnt an die Anlage EÜR – kein amtliches Formular.</p>' +
+        '<p class="dok-hinweis">Übersicht, angelehnt an die Anlage EÜR – kein amtliches Formular. Rechnungen zählen am Rechnungsdatum.</p>' +
         '<div class="tablewrap"><table class="dok-tbl"><thead><tr><th class="l">Position</th><th>Betrag</th></tr></thead><tbody>' +
         '<tr class="grp"><td class="l">Betriebseinnahmen</td><td></td></tr>' +
         e.einnahmen.map(x => row(x.t, x.v)).join('') +
         row('Summe Betriebseinnahmen', e.summeEinnahmen, 'sum') +
         '<tr class="grp"><td class="l">' + (klein ? 'Betriebsausgaben (brutto)' : 'Betriebsausgaben (netto)') + '</td><td></td></tr>' +
         (e.kat.length ? e.kat.map(x => row(x.t, x.v)).join('') : row('– keine Ausgaben erfasst –', 0)) +
-        (klein ? '' : row('Gezahlte Vorsteuerbeträge', e.vorsteuer) + row('An das Finanzamt gezahlte Umsatzsteuer (manuell eingetragen)', e.gezUst)) +
+        (klein ? '' : row('Gezahlte Vorsteuerbeträge', e.vorsteuer) + row('An das Finanzamt gezahlte Umsatzsteuer', e.gezUst)) +
         row('Summe Betriebsausgaben', e.summeAusgaben, 'sum') +
         row(e.gewinn >= 0 ? 'Gewinn' : 'Verlust', e.gewinn, 'sum') +
-        '</tbody></table></div>' +
-        '<p class="dok-hinweis">' + (klein ? 'Kleinunternehmer (§ 19 UStG): alle Beträge brutto, keine Umsatzsteuer.' :
-          'Berechnung nach vereinnahmten/verausgabten Beträgen (Zufluss-Abfluss). Nicht enthalten: Abschreibungen (AfA), Privatentnahmen und alles, was hier nicht erfasst wurde.') + '</p>' + dokFussHtml();
+        '</tbody></table></div>' + dokFussHtml();
       dokCSV = euerCSV(e, st, heuteDe()); $('btn-dok-csv').disabled = false;
       dokName = 'euer_' + a.jahr + '.csv';
     }
-    box.innerHTML = html;
+    $('dokument').innerHTML = html;
   }
-
   ['dok-art', 'dok-jahr', 'dok-zeitraum'].forEach(id => $(id).addEventListener('change', renderAbschluss));
-  $('set-firma').addEventListener('input', () => { settings().firma = $('set-firma').value.trim(); save(); renderAbschluss(); });
-  $('set-stnr').addEventListener('input', () => { settings().stnr = $('set-stnr').value.trim(); save(); renderAbschluss(); });
   $('set-klein').addEventListener('change', () => { settings().klein = $('set-klein').checked; save(); renderAbschluss(); });
   $('dok-gez').addEventListener('input', () => {
     const st = settings(); if (!st.gezUst) st.gezUst = {};
     const v = parseNum($('dok-gez').value);
-    st.gezUst[$('dok-jahr').value] = $('dok-gez').value.trim() === '' || isNaN(v) ? '' : v;
+    st.gezUst[$('dok-jahr').value] = $('dok-gez').value.trim() === '' || Number.isNaN(v) ? '' : v;
     save(); renderAbschluss();
   });
   $('dok-jahr').addEventListener('change', () => {
-    const st = settings(), g = st.gezUst && st.gezUst[$('dok-jahr').value];
+    const g = settings().gezUst && settings().gezUst[$('dok-jahr').value];
     $('dok-gez').value = (g == null || g === '') ? '' : String(g).replace('.', ',');
   });
-  $('btn-print').addEventListener('click', () => window.print());
+  $('btn-print').addEventListener('click', () => { document.body.classList.remove('druck-rechnung'); window.print(); });
   $('btn-dok-csv').addEventListener('click', () => { if (dokCSV) download(dokName, dokCSV, 'text/csv;charset=utf-8'); });
+  $('btn-csv').addEventListener('click', () => {
+    const m = $('csv-monat').value || today().slice(0, 7);
+    download('hofladen-buch_' + m + '.csv', toCSV(data, m), 'text/csv;charset=utf-8');
+    $('dv-msg').textContent = 'CSV für ' + m + ' erstellt.';
+  });
 
-
-  // ----- DATEV-Export -----
-  function datevSettings() {
-    const st = settings();
-    if (!st.datev) st.datev = { skr: '03', berater: '', mandant: '', ausgabenGegen: 'kasse', konten: {} };
-    if (!st.datev.konten) st.datev.konten = {};
-    return st.datev;
-  }
   function renderDatevKonten() {
     const dv = datevSettings(), skr = dv.skr === '04' ? '04' : '03';
     const K = datevKonten(skr, dv.konten[skr]);
@@ -706,44 +387,958 @@
       const v = inp.value.trim();
       if (!/^\d{4,8}$/.test(v)) { alert('Bitte eine Kontonummer mit 4 bis 8 Ziffern eingeben.'); inp.value = datevKonten(skr, dv.konten[skr])[inp.dataset.konto]; return; }
       if (!dv.konten[skr]) dv.konten[skr] = {};
-      dv.konten[skr][inp.dataset.konto] = v; save();
+      dv.konten[skr][inp.dataset.konto] = v; save(); kontenHinweis();
     }));
+  }
+  function kontenHinweis() {
+    const dv = datevSettings(), skr = dv.skr === '04' ? '04' : '03';
+    const K = datevKonten(skr, dv.konten[skr]);
+    const txt = 'SKR' + skr + ': Waren ' + K.erloese7 + ', Pfand ' + (K.pfand19 || K.erloese19) +
+      '. Debitor: ' + (dv.debitorModus === 'basis' ? 'ab ' + (dv.debitorBasis || '10000') : 'Kundennummer') + '.';
+    if ($('pdf-konten-hinweis')) $('pdf-konten-hinweis').textContent = txt + ' Gebucht wird der Bruttobetrag, DATEV rechnet die Steuer auf den Automatikkonten.';
+  }
+  function syncDebitorFelder() {
+    const dv = datevSettings();
+    ['dv-debitor', 'pdf-debitor'].forEach(id => { if ($(id)) $(id).value = dv.debitorModus === 'basis' ? 'basis' : 'kunde'; });
+    ['dv-basis', 'pdf-basis'].forEach(id => { if ($(id)) $(id).value = dv.debitorBasis || '10000'; });
+    $('dv-basis-wrap').hidden = dv.debitorModus !== 'basis';
+    $('pdf-basis-wrap').hidden = dv.debitorModus !== 'basis';
+    ['dv-encoding', 'pdf-encoding'].forEach(id => { if ($(id)) $(id).value = dv.encoding === 'utf8' ? 'utf8' : 'cp1252'; });
+    ['dv-skr', 'pdf-skr'].forEach(id => { if ($(id)) $(id).value = dv.skr === '04' ? '04' : '03'; });
+    kontenHinweis();
   }
   function fillDatev() {
     const dv = datevSettings();
-    $('dv-skr').value = dv.skr === '04' ? '04' : '03';
     $('dv-berater').value = dv.berater || '';
     $('dv-mandant').value = dv.mandant || '';
     $('dv-ausgegen').value = dv.ausgabenGegen === 'bank' ? 'bank' : 'kasse';
+    syncDebitorFelder();
     renderDatevKonten();
   }
-  $('dv-skr').addEventListener('change', () => { datevSettings().skr = $('dv-skr').value; save(); renderDatevKonten(); });
+  function setSkr(v) { datevSettings().skr = v === '04' ? '04' : '03'; save(); fillDatev(); }
+  function setDebitor(v) { datevSettings().debitorModus = v === 'basis' ? 'basis' : 'kunde'; save(); syncDebitorFelder(); }
+  function setBasis(v) { datevSettings().debitorBasis = String(v || '10000').replace(/\D/g, '') || '10000'; save(); syncDebitorFelder(); }
+  function setEncoding(v) { datevSettings().encoding = v === 'utf8' ? 'utf8' : 'cp1252'; save(); syncDebitorFelder(); }
+  $('dv-skr').addEventListener('change', () => setSkr($('dv-skr').value));
+  $('pdf-skr').addEventListener('change', () => setSkr($('pdf-skr').value));
+  $('dv-debitor').addEventListener('change', () => setDebitor($('dv-debitor').value));
+  $('pdf-debitor').addEventListener('change', () => setDebitor($('pdf-debitor').value));
+  $('dv-basis').addEventListener('change', () => setBasis($('dv-basis').value));
+  $('pdf-basis').addEventListener('change', () => setBasis($('pdf-basis').value));
+  $('dv-encoding').addEventListener('change', () => setEncoding($('dv-encoding').value));
+  $('pdf-encoding').addEventListener('change', () => setEncoding($('pdf-encoding').value));
   $('dv-berater').addEventListener('input', () => { datevSettings().berater = $('dv-berater').value.trim(); save(); });
   $('dv-mandant').addEventListener('input', () => { datevSettings().mandant = $('dv-mandant').value.trim(); save(); });
   $('dv-ausgegen').addEventListener('change', () => { datevSettings().ausgabenGegen = $('dv-ausgegen').value; save(); });
   $('dv-reset').addEventListener('click', () => {
-    const dv = datevSettings(); dv.konten[dv.skr === '04' ? '04' : '03'] = {}; save(); renderDatevKonten();
+    const dv = datevSettings(); dv.konten[dv.skr === '04' ? '04' : '03'] = {}; save(); renderDatevKonten(); kontenHinweis();
   });
+  function datevOpt() {
+    const dv = datevSettings(), skr = dv.skr === '04' ? '04' : '03';
+    return {
+      skr, konten: dv.konten[skr], klein: !!settings().klein,
+      berater: dv.berater, mandant: dv.mandant, ausgabenGegen: dv.ausgabenGegen,
+      debitorModus: dv.debitorModus, debitorBasis: dv.debitorBasis
+    };
+  }
   $('btn-datev').addEventListener('click', () => {
-    const a = dokAuswahl(), dv = datevSettings(), skr = dv.skr === '04' ? '04' : '03';
+    const a = dokAuswahl();
     const jahr = a.jahr || String(new Date().getFullYear());
-    const x = datevEXTF(data, jahr, a.art, a.wert, { skr, konten: dv.konten[skr], klein: !!settings().klein,
-      berater: dv.berater, mandant: dv.mandant, ausgabenGegen: dv.ausgabenGegen });
+    const x = datevEXTF(data, jahr, a.art, a.wert, datevOpt());
     if (!x.anzahl) { $('dv-msg').textContent = 'Keine Buchungen im Zeitraum ' + x.zeitraum + '.'; return; }
     const zr = a.art === 'jahr' ? jahr : jahr + '-' + (a.art === 'quartal' ? 'Q' + a.wert : pad2(a.wert));
-    download('EXTF_Buchungsstapel_' + zr + '.csv', toCp1252(x.text), 'text/csv');
-    $('dv-msg').textContent = x.anzahl + ' Buchungen für ' + x.zeitraum + ' exportiert (SKR' + skr + ').' +
-      ((!dv.berater || !dv.mandant) ? ' Hinweis: Berater- und/oder Mandantennummer fehlen – DATEV fragt sie beim Import ggf. ab.' : '');
+    downloadDatev('EXTF_Buchungsstapel_' + zr + '.csv', x.text);
+    const dv = datevSettings();
+    $('dv-msg').textContent = x.anzahl + ' Buchungen für ' + x.zeitraum + ' (SKR' + x.skr + ').' +
+      ((!dv.berater || !dv.mandant) ? ' Berater- oder Mandantennummer fehlt – DATEV fragt sie beim Import oft nach.' : '');
   });
 
-  function renderAll() { renderEin(); renderAus(); renderMonat(); renderAbschluss(); }
+  // ---------- Betrieb, Kunden, Artikel ----------
+  const BET_FELDER = ['name', 'strasse', 'plz', 'ort', 'tel', 'fax', 'zusatz', 'stnr', 'qsid', 'bank', 'iban', 'bic', 'fuss'];
+  function fillBetrieb() {
+    const b = betrieb();
+    BET_FELDER.forEach(k => { const el = $('bet-' + k); if (el) el.value = b[k] || ''; });
+    $('set-klein').checked = !!settings().klein;
+    $('set-nextnr').value = settings().nextNr || 1;
+    $('set-liste').checked = settings().listeAutomatisch !== false;
+    nextHinweis();
+    $('brand-sub').textContent = (b.name || 'Hofladen') + ' · alles bleibt auf diesem Gerät';
+  }
+  function nextHinweis() {
+    $('nextnr-hint').textContent = 'Die nächste neue Rechnung bekommt mindestens diese Nummer. Schon vergebene Nummern werden übersprungen. Als Nächstes wäre das Nr. ' + naechsteNummer(data) + '.';
+  }
+  BET_FELDER.forEach(k => {
+    const el = $('bet-' + k);
+    el.addEventListener('input', () => {
+      betrieb()[k] = el.value.trim();
+      if (k === 'name') settings().firma = el.value.trim();
+      if (k === 'stnr') settings().stnr = el.value.trim();
+      save();
+      if (k === 'name') $('brand-sub').textContent = (el.value.trim() || 'Hofladen') + ' · alles bleibt auf diesem Gerät';
+      stammMsg('Gespeichert.');
+    });
+  });
+  $('set-nextnr').addEventListener('change', () => {
+    const n = parseInt($('set-nextnr').value, 10);
+    if (!n || n < 1) { alert('Bitte eine Zahl größer als 0.'); $('set-nextnr').value = settings().nextNr || 1; return; }
+    settings().nextNr = n; save(); nextHinweis(); stammMsg('Nächste Nummer: ' + naechsteNummer(data) + '.');
+  });
+  $('set-liste').addEventListener('change', () => { settings().listeAutomatisch = $('set-liste').checked; save(); });
+  $('btn-betrieb-standard').addEventListener('click', () => {
+    if (!confirm('Die Betriebsangaben durch die Brückner-GdbR-Vorlage ersetzen?')) return;
+    const base = defaultBetrieb();
+    settings().betrieb = base;
+    settings().firma = base.name;
+    settings().stnr = base.stnr;
+    save(); fillBetrieb(); stammMsg('Brückner-Angaben eingesetzt.');
+  });
+  function stammMsg(t) { $('stamm-msg').textContent = t; }
+
+  function kundeTreffer(k, q) {
+    if (!q) return true;
+    const hay = [k.nr, k.name, k.strasse, k.plz, k.ort, k.zahlungsziel, k.notiz].join(' ').toLowerCase();
+    return hay.includes(q);
+  }
+  function renderKunden() {
+    const q = ($('ku-suche').value || '').trim().toLowerCase();
+    const list = data.kunden.filter(k => kundeTreffer(k, q));
+    const tb = $('tbl-kunden').querySelector('tbody');
+    if (!data.kunden.length) { tb.innerHTML = '<tr><td colspan="5" class="txt">Noch keine Kunden.</td></tr>'; return; }
+    if (!list.length) { tb.innerHTML = '<tr><td colspan="5" class="txt">Nichts gefunden.</td></tr>'; return; }
+    tb.innerHTML = list.map(k => '<tr><td>' + esc(k.nr || '–') + '</td><td class="txt">' + esc(k.name) +
+      (k.notiz ? '<br><span class="hint">' + esc(k.notiz) + '</span>' : '') + '</td><td class="txt">' + esc([k.plz, k.ort].filter(Boolean).join(' ')) +
+      '</td><td class="txt">' + esc(k.zahlungsziel || '–') + '</td><td class="act"><button type="button" data-edit="' + esc(k.id) +
+      '">Bearbeiten</button><button type="button" data-del="' + esc(k.id) + '">Löschen</button></td></tr>').join('');
+    tb.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => {
+      const k = data.kunden.find(x => x.id === b.dataset.edit); if (!k) return;
+      $('ku-id').value = k.id; $('ku-nr').value = k.nr || ''; $('ku-name').value = k.name || '';
+      $('ku-strasse').value = k.strasse || ''; $('ku-plz').value = k.plz || ''; $('ku-ort').value = k.ort || '';
+      $('ku-ziel').value = k.zahlungsziel || ''; $('ku-notiz').value = k.notiz || '';
+      $('ku-save').textContent = 'Änderungen speichern';
+      $('ku-name').focus();
+    }));
+    tb.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+      const k = data.kunden.find(x => x.id === b.dataset.del);
+      if (!k || !confirm('Kunde „' + k.name + '“ löschen? Bestehende Rechnungen behalten den gedruckten Namen.')) return;
+      data.kunden = data.kunden.filter(x => x.id !== k.id);
+      if ($('ku-id').value === k.id) kundeFormLeer();
+      save(); renderKunden(); if (editor) fillKundenSelect();
+      stammMsg('Kunde gelöscht.');
+    }));
+  }
+  function kundeFormLeer() {
+    ['ku-id', 'ku-nr', 'ku-name', 'ku-strasse', 'ku-plz', 'ku-ort', 'ku-ziel', 'ku-notiz'].forEach(id => { $(id).value = ''; });
+    $('ku-save').textContent = 'Kunde speichern';
+  }
+  $('ku-neu').addEventListener('click', kundeFormLeer);
+  $('ku-suche').addEventListener('input', renderKunden);
+  $('form-kunde').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const name = $('ku-name').value.trim();
+    if (!name) return alert('Bitte einen Namen eingeben.');
+    const nr = $('ku-nr').value.trim();
+    const id = $('ku-id').value;
+    if (data.kunden.some(k => k.id !== id && nr && String(k.nr) === nr)) return alert('Die Kundennummer ' + nr + ' gibt es schon.');
+    const obj = {
+      nr, name, strasse: $('ku-strasse').value.trim(), plz: $('ku-plz').value.trim(), ort: $('ku-ort').value.trim(),
+      zahlungsziel: $('ku-ziel').value.trim(), notiz: $('ku-notiz').value.trim()
+    };
+    if (id) { const k = data.kunden.find(x => x.id === id); if (k) Object.assign(k, obj); }
+    else data.kunden.push(Object.assign({ id: uid() }, obj));
+    save(); kundeFormLeer(); renderKunden(); if (editor) fillKundenSelect();
+    stammMsg('Kunde gespeichert.');
+  });
+
+  function artikelTreffer(a, q) {
+    if (!q) return true;
+    return [a.code, a.name, kategorieVon(a), a.satz].join(' ').toLowerCase().includes(q);
+  }
+  function renderArtikel() {
+    const q = ($('ar-suche').value || '').trim().toLowerCase();
+    const list = data.artikel.filter(a => artikelTreffer(a, q));
+    const tb = $('tbl-artikel').querySelector('tbody');
+    if (!data.artikel.length) { tb.innerHTML = '<tr><td colspan="7" class="txt">Noch keine Artikel.</td></tr>'; return; }
+    if (!list.length) { tb.innerHTML = '<tr><td colspan="7" class="txt">Nichts gefunden.</td></tr>'; return; }
+    tb.innerHTML = list.map(a => '<tr><td>' + esc(a.code || '–') + '</td><td class="txt">' + esc(a.name) + '</td><td>' +
+      esc(fmtQty(a.einheit)) + '</td><td>' + eur(a.preis || 0) + '</td><td>' + (a.satz === 19 ? '19' : '7') + ' %</td><td>' +
+      esc(kategorieVon(a)) + '</td><td class="act"><button type="button" data-edit="' + esc(a.id) +
+      '">Bearbeiten</button><button type="button" data-del="' + esc(a.id) + '">Löschen</button></td></tr>').join('');
+    tb.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => {
+      const a = data.artikel.find(x => x.id === b.dataset.edit); if (!a) return;
+      $('ar-id').value = a.id; $('ar-code').value = a.code || ''; $('ar-name').value = a.name || '';
+      $('ar-einheit').value = fmtQty(a.einheit); $('ar-preis').value = fmtDe(a.preis || 0);
+      $('ar-satz').value = a.satz === 19 ? '19' : '7';
+      $('ar-kat').value = ['Ware', 'Leergut', 'Sonstiges'].includes(kategorieVon(a)) ? kategorieVon(a) : 'Sonstiges';
+      $('ar-save').textContent = 'Änderungen speichern';
+      $('ar-name').focus();
+    }));
+    tb.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+      const a = data.artikel.find(x => x.id === b.dataset.del);
+      if (!a || !confirm('Artikel „' + a.name + '“ löschen? Bestehende Rechnungen behalten die Zeile.')) return;
+      data.artikel = data.artikel.filter(x => x.id !== a.id);
+      if ($('ar-id').value === a.id) artikelFormLeer();
+      save(); renderArtikel(); if (editor) fillArtikelSelect();
+      stammMsg('Artikel gelöscht.');
+    }));
+  }
+  function artikelFormLeer() {
+    ['ar-id', 'ar-code', 'ar-name', 'ar-einheit', 'ar-preis'].forEach(id => { $(id).value = ''; });
+    $('ar-satz').value = '7'; $('ar-kat').value = 'Ware';
+    $('ar-save').textContent = 'Artikel speichern';
+  }
+  $('ar-neu').addEventListener('click', artikelFormLeer);
+  $('ar-suche').addEventListener('input', renderArtikel);
+  $('ar-kat').addEventListener('change', () => {
+    if ($('ar-kat').value === 'Leergut' && !$('ar-id').value) {
+      $('ar-satz').value = '19';
+      if (!$('ar-einheit').value) $('ar-einheit').value = '1';
+    }
+    if ($('ar-kat').value === 'Ware' && !$('ar-id').value) $('ar-satz').value = '7';
+  });
+  function liesArtikel(prefix) {
+    const name = $(prefix + 'name').value.trim();
+    const preis = parseNum($(prefix + 'preis').value);
+    let einheit = $(prefix + 'einheit').value.trim() === '' ? 1 : parseNum($(prefix + 'einheit').value);
+    const kat = $(prefix + 'kat').value;
+    const satz = parseInt($(prefix + 'satz').value, 10) === 19 ? 19 : 7;
+    return { name, preis, einheit, kat, satz, code: $(prefix + 'code').value.trim() };
+  }
+  $('form-artikel').addEventListener('submit', ev => {
+    ev.preventDefault();
+    const a = liesArtikel('ar-');
+    if (!a.name) return alert('Bitte eine Bezeichnung eingeben.');
+    if (Number.isNaN(a.preis) || a.preis < 0) return alert('Bitte einen Preis eingeben, zum Beispiel 0,70.');
+    if (Number.isNaN(a.einheit) || a.einheit < 0) return alert('Bitte eine Einheit eingeben, zum Beispiel 12 oder 1.');
+    const obj = { code: a.code, name: a.name, einheit: a.einheit, preis: a.preis, satz: a.satz, kategorie: a.kat, art: a.kat === 'Leergut' ? 'pfand' : 'ware' };
+    const id = $('ar-id').value;
+    if (id) { const x = data.artikel.find(y => y.id === id); if (x) Object.assign(x, obj); }
+    else data.artikel.push(Object.assign({ id: uid() }, obj));
+    save(); artikelFormLeer(); renderArtikel(); if (editor) fillArtikelSelect();
+    stammMsg('Artikel gespeichert.');
+  });
+  $('btn-artikel-standard').addEventListener('click', () => {
+    let n = 0;
+    defaultArtikel().forEach(a => {
+      if (!data.artikel.some(x => x.name === a.name && (x.code || '') === (a.code || ''))) {
+        data.artikel.push(Object.assign({}, a, { id: uid() })); n++;
+      }
+    });
+    save(); renderArtikel(); if (editor) fillArtikelSelect();
+    stammMsg(n ? n + ' Artikel ergänzt.' : 'Alle Standardartikel sind schon da.');
+  });
+
+  // ---------- Rechnungen ----------
+  function zeileAusArtikel(a, menge) {
+    const satz = a.satz === 19 ? 19 : 7;
+    const einheit = (a.einheit === 0 || a.einheit) ? a.einheit : 1;
+    return {
+      menge: menge || 0, verp: a.code || '', bezeichnung: a.name, einheit,
+      preis: Number(a.preis) || 0, satz, art: satz === 19 ? 'pfand' : 'ware', kategorie: kategorieVon(a), betrag: 0
+    };
+  }
+  function rechneZeile(line) {
+    const einheit = (line.einheit === null || line.einheit === undefined || line.einheit === '') ? 1 : line.einheit;
+    const bet = lineAmount(line.menge, einheit, line.preis);
+    line.betrag = isFinite(bet) ? bet : 0;
+    line.satz = line.art === 'pfand' ? 19 : 7;
+    return line;
+  }
+  function alleZeilen() { return (editor.ware || []).concat(editor.pfand || []); }
+  function fillKundenSelect() {
+    const sel = $('rg-kunde');
+    const cur = (editor && editor.kundeId) || sel.value;
+    sel.innerHTML = '<option value="">Kunde wählen …</option>' + data.kunden.map(k =>
+      '<option value="' + esc(k.id) + '">' + esc((k.nr ? k.nr + ' · ' : '') + k.name) + '</option>').join('');
+    if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+  }
+  function fillArtikelSelect() {
+    const sel = $('qa-artikel');
+    const cur = sel.value;
+    const ware = data.artikel.filter(a => (a.satz === 19 ? 19 : 7) === 7);
+    const pfand = data.artikel.filter(a => (a.satz === 19 ? 19 : 7) === 19);
+    const opt = a => '<option value="' + esc(a.id) + '">' + esc((a.code ? a.code + ' · ' : '') + a.name + ' · ' + fmtDe(a.preis || 0) + ' €') + '</option>';
+    sel.innerHTML = '<option value="">Artikel wählen …</option>' +
+      '<optgroup label="Ware, 7 %">' + ware.map(opt).join('') + '</optgroup>' +
+      '<optgroup label="Pfand und 19 %">' + pfand.map(opt).join('') + '</optgroup>';
+    if (cur && [...sel.options].some(o => o.value === cur)) sel.value = cur;
+  }
+  function uebernehmeKunde(k) {
+    if (!editor || !k) return;
+    editor.kundeId = k.id;
+    $('rg-kunde').value = k.id;
+    $('rg-knr').value = k.nr || '';
+    $('rg-name').value = k.name || '';
+    $('rg-strasse').value = k.strasse || '';
+    $('rg-plz').value = k.plz || '';
+    $('rg-ort').value = k.ort || '';
+    $('rg-ziel').value = k.zahlungsziel || '';
+  }
+  $('rg-kunde').addEventListener('change', () => {
+    const k = data.kunden.find(x => x.id === $('rg-kunde').value);
+    if (k) uebernehmeKunde(k);
+    else if (editor) editor.kundeId = '';
+  });
+  function renderZeilen() {
+    const zeichne = (id, lines, art) => {
+      const box = $(id);
+      if (!lines.length) { box.innerHTML = '<p class="leer">Noch keine Zeile.</p>'; return; }
+      box.innerHTML = lines.map((line, i) => {
+        const einheit = art === 'pfand'
+          ? ''
+          : '<label>Einheit/kg<input data-field="einheit" inputmode="decimal" value="' + esc(fmtQty(line.einheit)) + '"></label>';
+        return '<div class="zeile" data-i="' + i + '" data-art="' + art + '">' +
+          '<label>Menge<input data-field="menge" inputmode="decimal" value="' + esc(fmtQty(line.menge)) + '"></label>' +
+          '<label>Verp.<input data-field="verp" value="' + esc(line.verp || '') + '"></label>' +
+          '<label class="grow">Bezeichnung<input data-field="name" value="' + esc(line.bezeichnung || '') + '"></label>' +
+          einheit +
+          '<label>Preis €<input data-field="preis" inputmode="decimal" value="' + esc(fmtDe(line.preis || 0)) + '"></label>' +
+          '<div class="betrag"><span>Betrag</span><b data-betrag>' + (line.betrag ? eur(line.betrag) : '–') + '</b></div>' +
+          '<button type="button" data-del>Entfernen</button></div>';
+      }).join('');
+    };
+    zeichne('rg-ware', editor.ware, 'ware');
+    zeichne('rg-pfand', editor.pfand, 'pfand');
+  }
+  function onZeileInput(ev) {
+    const row = ev.target.closest('.zeile');
+    if (!row || !editor) return;
+    const list = row.dataset.art === 'pfand' ? editor.pfand : editor.ware;
+    const line = list[+row.dataset.i];
+    const field = ev.target.dataset.field;
+    if (!line || !field) return;
+    if (field === 'name') line.bezeichnung = ev.target.value;
+    else if (field === 'verp') line.verp = ev.target.value;
+    else {
+      const leer = ev.target.value.trim() === '';
+      const n = parseNum(ev.target.value);
+      if (field === 'einheit') line.einheit = leer ? 1 : (Number.isNaN(n) ? 0 : n);
+      else line[field] = leer || Number.isNaN(n) ? 0 : n;
+    }
+    rechneZeile(line);
+    const b = row.querySelector('[data-betrag]');
+    if (b) b.textContent = line.betrag ? eur(line.betrag) : '–';
+    updateSummen();
+  }
+  function onZeileClick(ev) {
+    const btn = ev.target.closest('[data-del]');
+    if (!btn || !editor) return;
+    const row = btn.closest('.zeile');
+    const list = row.dataset.art === 'pfand' ? editor.pfand : editor.ware;
+    list.splice(+row.dataset.i, 1);
+    renderZeilen(); updateSummen();
+  }
+  $('rg-ware').addEventListener('input', onZeileInput);
+  $('rg-pfand').addEventListener('input', onZeileInput);
+  $('rg-ware').addEventListener('click', onZeileClick);
+  $('rg-pfand').addEventListener('click', onZeileClick);
+  function updateSummen() {
+    if (!editor) return;
+    editor.ware.forEach(rechneZeile);
+    editor.pfand.forEach(rechneZeile);
+    const t = invoiceTotals(alleZeilen());
+    $('ed-n7').textContent = eur(t.netto7);
+    $('ed-u7').textContent = eur(t.ust7);
+    $('ed-b7').textContent = eur(t.brutto7);
+    $('ed-n19').textContent = eur(t.netto19);
+    $('ed-u19').textContent = eur(t.ust19);
+    $('ed-b19').textContent = eur(t.brutto19);
+    $('ed-sum').textContent = eur(t.summe);
+  }
+  function setStatus(st) {
+    if (!editor) return;
+    editor.status = st;
+    $('rg-status').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.status === st));
+  }
+  $('rg-status').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-status]');
+    if (b) setStatus(b.dataset.status);
+  });
+  function katalogEinsetzen() {
+    if (!editor) return;
+    data.artikel.forEach(a => {
+      const list = (a.satz === 19 ? editor.pfand : editor.ware);
+      if (list.some(l => l.bezeichnung === a.name && (l.verp || '') === (a.code || ''))) return;
+      const line = zeileAusArtikel(a, 0);
+      rechneZeile(line);
+      list.push(line);
+    });
+    const ord = (list, satz) => {
+      const vorlage = data.artikel.filter(a => (a.satz === 19 ? 19 : 7) === satz);
+      return list.slice().sort((a, b) => {
+        const ia = vorlage.findIndex(x => x.name === a.bezeichnung && (x.code || '') === (a.verp || ''));
+        const ib = vorlage.findIndex(x => x.name === b.bezeichnung && (x.code || '') === (b.verp || ''));
+        return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib);
+      });
+    };
+    editor.ware = ord(editor.ware, 7);
+    editor.pfand = ord(editor.pfand, 19);
+    renderZeilen(); updateSummen();
+  }
+  function zeileHinzu(artikelId, menge) {
+    const a = data.artikel.find(x => x.id === artikelId);
+    if (!a) { alert('Bitte zuerst einen Artikel wählen – oder „Neuer Artikel“.'); return; }
+    const line = zeileAusArtikel(a, menge || 0);
+    rechneZeile(line);
+    const list = line.satz === 19 ? editor.pfand : editor.ware;
+    const da = list.find(l => l.bezeichnung === line.bezeichnung && (l.verp || '') === (line.verp || ''));
+    if (da && menge) da.menge = (Number(da.menge) || 0) + menge;
+    else if (!da) list.push(line);
+    else da.menge = menge;
+    if (da) rechneZeile(da);
+    renderZeilen(); updateSummen();
+  }
+  $('qa-add').addEventListener('click', () => {
+    const menge = $('qa-menge').value.trim() === '' ? 0 : parseNum($('qa-menge').value);
+    if (Number.isNaN(menge)) return alert('Bitte eine Menge als Zahl eingeben.');
+    zeileHinzu($('qa-artikel').value, menge);
+    $('qa-menge').value = '';
+  });
+  $('qa-menge').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('qa-add').click(); } });
+  $('btn-artikelliste').addEventListener('click', katalogEinsetzen);
+
+  function zeigeSchnell(id, an) { $(id).hidden = !an; if (an) { const first = $(id).querySelector('input'); if (first) first.focus(); } }
+  $('btn-schnell-kunde').addEventListener('click', () => zeigeSchnell('schnell-kunde', true));
+  $('sk-cancel').addEventListener('click', () => zeigeSchnell('schnell-kunde', false));
+  $('btn-schnell-artikel').addEventListener('click', () => zeigeSchnell('schnell-artikel', true));
+  $('sa-cancel').addEventListener('click', () => zeigeSchnell('schnell-artikel', false));
+  $('sa-kat').addEventListener('change', () => {
+    if ($('sa-kat').value === 'Leergut') { $('sa-satz').value = '19'; if (!$('sa-einheit').value) $('sa-einheit').value = '1'; }
+    if ($('sa-kat').value === 'Ware') $('sa-satz').value = '7';
+  });
+  $('sk-save').addEventListener('click', () => {
+    const name = $('sk-name').value.trim();
+    if (!name) return alert('Bitte einen Namen eingeben.');
+    const nr = $('sk-nr').value.trim();
+    if (data.kunden.some(k => nr && String(k.nr) === nr)) return alert('Die Kundennummer ' + nr + ' gibt es schon.');
+    const k = {
+      id: uid(), nr, name, strasse: $('sk-strasse').value.trim(), plz: $('sk-plz').value.trim(),
+      ort: $('sk-ort').value.trim(), zahlungsziel: $('sk-ziel').value.trim(), notiz: ''
+    };
+    data.kunden.push(k);
+    save(); renderKunden(); fillKundenSelect(); uebernehmeKunde(k);
+    ['sk-nr', 'sk-name', 'sk-strasse', 'sk-plz', 'sk-ort', 'sk-ziel'].forEach(id => { $(id).value = ''; });
+    zeigeSchnell('schnell-kunde', false);
+    $('rg-msg').textContent = 'Kunde „' + name + '“ ist in der Rechnung. Die Positionen sind noch da.';
+  });
+  $('sa-save').addEventListener('click', () => {
+    const a = liesArtikel('sa-');
+    if (!a.name) return alert('Bitte eine Bezeichnung eingeben.');
+    if (Number.isNaN(a.preis) || a.preis < 0) return alert('Bitte einen Preis eingeben.');
+    if (Number.isNaN(a.einheit) || a.einheit < 0) return alert('Bitte eine Einheit eingeben.');
+    const menge = $('sa-menge').value.trim() === '' ? 0 : parseNum($('sa-menge').value);
+    if (Number.isNaN(menge)) return alert('Bitte eine Menge als Zahl eingeben.');
+    const obj = { id: uid(), code: a.code, name: a.name, einheit: a.einheit, preis: a.preis, satz: a.satz, kategorie: a.kat, art: a.kat === 'Leergut' ? 'pfand' : 'ware' };
+    data.artikel.push(obj);
+    save(); renderArtikel(); fillArtikelSelect();
+    $('qa-artikel').value = obj.id;
+    zeileHinzu(obj.id, menge);
+    ['sa-code', 'sa-name', 'sa-einheit', 'sa-preis', 'sa-menge'].forEach(id => { $(id).value = ''; });
+    $('sa-satz').value = '7'; $('sa-kat').value = 'Ware';
+    zeigeSchnell('schnell-artikel', false);
+    $('rg-msg').textContent = 'Artikel „' + obj.name + '“ ist im Katalog und in der Rechnung.';
+  });
+
+  function neueRechnung() {
+    const id = null;
+    editor = {
+      id, nummer: naechsteNummer(data), datum: today(), status: 'offen', kundeId: '',
+      ware: [], pfand: []
+    };
+    $('rg-liste').hidden = true;
+    $('blatt-wrap').hidden = true;
+    $('rg-editor').hidden = false;
+    $('rg-editor-titel').textContent = 'Neue Rechnung';
+    $('rg-nummer').value = editor.nummer;
+    $('rg-datum').value = editor.datum;
+    $('rg-knr').value = ''; $('rg-name').value = ''; $('rg-strasse').value = ''; $('rg-plz').value = ''; $('rg-ort').value = ''; $('rg-ziel').value = '';
+    $('rg-msg').textContent = '';
+    zeigeSchnell('schnell-kunde', false);
+    zeigeSchnell('schnell-artikel', false);
+    fillKundenSelect(); fillArtikelSelect();
+    setStatus('offen');
+    if (settings().listeAutomatisch !== false) katalogEinsetzen();
+    else { renderZeilen(); updateSummen(); }
+    zeige('rechnungen');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function teilePositionen(pos) {
+    const ware = [], pfand = [];
+    (pos || []).forEach(p => {
+      const satz = (p.satz === 19 || p.art === 'pfand') ? 19 : 7;
+      const line = {
+        menge: p.menge || 0, verp: p.verp || '', bezeichnung: p.bezeichnung || '',
+        einheit: p.einheit == null || p.einheit === '' ? 1 : p.einheit,
+        preis: p.preis || 0, satz, art: satz === 19 ? 'pfand' : 'ware', kategorie: p.kategorie || ''
+      };
+      rechneZeile(line);
+      (satz === 19 ? pfand : ware).push(line);
+    });
+    return { ware, pfand };
+  }
+  function oeffneRechnung(id) {
+    const r = (data.rechnungen || []).find(x => x.id === id);
+    if (!r) return;
+    const teile = teilePositionen(r.positionen);
+    editor = Object.assign({ kundeId: r.kundeId || '', status: r.status || 'offen' }, teile, { id: r.id, nummer: r.nummer, datum: r.datum });
+    $('rg-liste').hidden = true;
+    $('blatt-wrap').hidden = true;
+    $('rg-editor').hidden = false;
+    $('rg-editor-titel').textContent = 'Rechnung ' + r.nummer;
+    $('rg-nummer').value = r.nummer || '';
+    $('rg-datum').value = r.datum || '';
+    $('rg-knr').value = r.kundeNr || '';
+    $('rg-name').value = r.kundeName || '';
+    $('rg-strasse').value = r.kundeStrasse || '';
+    $('rg-plz').value = r.kundePlz || '';
+    $('rg-ort').value = r.kundeOrt || '';
+    $('rg-ziel').value = r.zahlungsziel || '';
+    $('rg-msg').textContent = '';
+    fillKundenSelect(); fillArtikelSelect();
+    if (r.kundeId) $('rg-kunde').value = r.kundeId;
+    else {
+      const k = data.kunden.find(x => r.kundeNr && String(x.nr) === String(r.kundeNr));
+      if (k) { editor.kundeId = k.id; $('rg-kunde').value = k.id; }
+    }
+    setStatus(editor.status);
+    renderZeilen(); updateSummen();
+    zeige('rechnungen');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function baueRechnung() {
+    if (!editor) return null;
+    editor.ware.forEach(rechneZeile);
+    editor.pfand.forEach(rechneZeile);
+    const positionen = alleZeilen().filter(l => String(l.bezeichnung || '').trim());
+    const t = invoiceTotals(positionen);
+    const rec = {
+      id: editor.id || uid(),
+      nummer: $('rg-nummer').value.trim(),
+      datum: $('rg-datum').value,
+      status: editor.status || 'offen',
+      kundeId: $('rg-kunde').value,
+      kundeNr: $('rg-knr').value.trim(),
+      debitor: $('rg-knr').value.trim(),
+      kundeName: $('rg-name').value.trim(),
+      kundeStrasse: $('rg-strasse').value.trim(),
+      kundePlz: $('rg-plz').value.trim(),
+      kundeOrt: $('rg-ort').value.trim(),
+      zahlungsziel: $('rg-ziel').value.trim(),
+      positionen,
+      netto7: t.netto7, ust7: t.ust7, brutto7: t.brutto7,
+      netto19: t.netto19, ust19: t.ust19, brutto19: t.brutto19,
+      summe: t.summe,
+      quelle: 'app'
+    };
+    if (rec.status === 'bezahlt') rec.bezahltAm = rec.bezahltAm || today();
+    if (!rec.nummer) { alert('Bitte eine Rechnungsnummer eingeben.'); return null; }
+    if (!rec.datum) { alert('Bitte ein Datum wählen.'); return null; }
+    if (!rec.kundeName && !rec.kundeNr) { alert('Bitte einen Kunden wählen oder einen Namen eintragen.'); return null; }
+    if (istDoppelteNummer(data.rechnungen, rec.nummer, editor.id)) {
+      alert('Die Nummer ' + rec.nummer + ' gibt es schon. Bitte eine andere nehmen.');
+      return null;
+    }
+    if (!(rec.summe > 0) && !confirm('Der Rechnungsbetrag ist 0 €. Trotzdem speichern?')) return null;
+    return rec;
+  }
+  function speichereRechnung(rec) {
+    const i = data.rechnungen.findIndex(x => x.id === rec.id);
+    if (i >= 0) data.rechnungen[i] = Object.assign({}, data.rechnungen[i], rec);
+    else data.rechnungen.push(rec);
+    const n = parseInt(rec.nummer, 10);
+    if (n && n >= (parseInt(settings().nextNr, 10) || 0)) settings().nextNr = n + 1;
+    editor.id = rec.id;
+    save();
+    nextHinweis();
+    renderRechnungsliste();
+    renderUebersicht();
+  }
+  $('rg-save').addEventListener('click', () => {
+    const rec = baueRechnung();
+    if (!rec) return;
+    speichereRechnung(rec);
+    $('rg-msg').textContent = 'Rechnung ' + rec.nummer + ' gespeichert.';
+    zeigeBlatt(rec, false);
+  });
+  $('rg-druck-direkt').addEventListener('click', () => {
+    const rec = baueRechnung();
+    if (!rec) return;
+    zeigeBlatt(rec, true);
+  });
+  $('rg-abbrechen').addEventListener('click', zurListe);
+  $('rg-zur-liste').addEventListener('click', zurListe);
+  $('rg-neu').addEventListener('click', neueRechnung);
+  $('goto-neu').addEventListener('click', neueRechnung);
+  function zurListe() {
+    editor = null;
+    $('rg-editor').hidden = true;
+    $('blatt-wrap').hidden = true;
+    $('rg-liste').hidden = false;
+    renderRechnungsliste();
+  }
+  function statusPill(st) {
+    const s = st || 'offen';
+    const label = s === 'bezahlt' ? 'Bezahlt' : s === 'storniert' ? 'Storniert' : 'Offen';
+    return '<span class="pill st-' + s + '">' + label + '</span>';
+  }
+  function renderRechnungsliste() {
+    const q = ($('rg-suche').value || '').trim().toLowerCase();
+    const f = $('rg-filter').value || 'alle';
+    const list = (data.rechnungen || []).filter(r => {
+      if (f !== 'alle' && (r.status || 'offen') !== f) return false;
+      if (!q) return true;
+      return [r.nummer, r.kundeName, r.kundeNr, r.kundeOrt].join(' ').toLowerCase().includes(q);
+    }).sort((a, b) => String(b.datum).localeCompare(String(a.datum)) || String(b.nummer).localeCompare(String(a.nummer), 'de', { numeric: true }));
+    const tb = $('tbl-rg').querySelector('tbody');
+    if (!(data.rechnungen || []).length) { tb.innerHTML = '<tr><td colspan="6" class="txt">Noch keine Rechnung. Mit „Neue Rechnung“ geht es los.</td></tr>'; return; }
+    if (!list.length) { tb.innerHTML = '<tr><td colspan="6" class="txt">Nichts gefunden.</td></tr>'; return; }
+    tb.innerHTML = list.map(r => '<tr><td>' + esc(r.nummer) + (r.quelle === 'pdf' ? '<span class="bsp">PDF</span>' : '') + '</td><td>' + deDate(r.datum) +
+      '</td><td class="txt">' + esc(r.kundeName || '') + '</td><td>' + eur(rechnungWerte(r).brutto) + '</td><td>' + statusPill(r.status) +
+      '</td><td class="act"><button type="button" data-open="' + esc(r.id) + '">Öffnen</button><button type="button" data-print="' + esc(r.id) +
+      '">Drucken</button><button type="button" data-copy="' + esc(r.id) + '">Kopieren</button><button type="button" data-del="' + esc(r.id) + '">Löschen</button></td></tr>').join('');
+    tb.querySelectorAll('[data-open]').forEach(b => b.addEventListener('click', () => oeffneRechnung(b.dataset.open)));
+    tb.querySelectorAll('[data-print]').forEach(b => b.addEventListener('click', () => {
+      const r = data.rechnungen.find(x => x.id === b.dataset.print); if (r) zeigeBlatt(r, false);
+    }));
+    tb.querySelectorAll('[data-copy]').forEach(b => b.addEventListener('click', () => {
+      const r = data.rechnungen.find(x => x.id === b.dataset.copy); if (!r) return;
+      const kopie = JSON.parse(JSON.stringify(r));
+      kopie.id = uid(); kopie.nummer = naechsteNummer(data); kopie.datum = today(); kopie.status = 'offen'; delete kopie.bezahltAm; kopie.quelle = 'app';
+      data.rechnungen.push(kopie);
+      const n = parseInt(kopie.nummer, 10);
+      if (n) settings().nextNr = n + 1;
+      save(); renderRechnungsliste(); renderUebersicht(); oeffneRechnung(kopie.id);
+    }));
+    tb.querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
+      if (!confirm('Diese Rechnung wirklich löschen?')) return;
+      data.rechnungen = data.rechnungen.filter(x => x.id !== b.dataset.del);
+      save(); renderRechnungsliste(); renderUebersicht();
+    }));
+  }
+  $('rg-suche').addEventListener('input', renderRechnungsliste);
+  $('rg-filter').addEventListener('change', renderRechnungsliste);
+
+  function zeigeBlatt(rec, ungespeichert) {
+    blattRec = rec;
+    $('blatt').innerHTML = blattHtml(rec);
+    $('blatt-hinweis').textContent = ungespeichert ? 'Vorschau. Zum Mitrechnen in Übersicht und DATEV bitte speichern.' : 'So sieht die Rechnung auf Papier aus.';
+    $('rg-liste').hidden = true;
+    $('rg-editor').hidden = true;
+    $('blatt-wrap').hidden = false;
+    zeige('rechnungen');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+  function blattHtml(rec) {
+    const b = betrieb();
+    const v = rechnungWerte(rec);
+    const pos = rec.positionen || [];
+    const ware = pos.filter(p => !(p.satz === 19 || p.art === 'pfand'));
+    const pfand = pos.filter(p => p.satz === 19 || p.art === 'pfand');
+    const geldZ = n => n ? new Intl.NumberFormat('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n) + ' €' : '–';
+    const zeilen = lines => lines.map(p => '<tr><td>' + (p.menge ? esc(fmtQty(p.menge)) : (p.menge === 0 ? '0' : '')) + '</td><td>' + esc(p.verp || '') +
+      '</td><td>' + esc(p.bezeichnung || '') + '</td><td>' + (p.art === 'pfand' ? '' : esc(fmtQty(p.einheit))) + '</td><td>' +
+      (p.preis ? esc(fmtDe(p.preis)) + ' €' : '') + '</td><td>' + (p.betrag ? geldZ(p.betrag) : '–') + '</td></tr>').join('');
+    const summe = (label, wert, extra) => '<tr class="sumrow"><td colspan="4"></td><td>' + label + (extra || '') + '</td><td>' + geldZ(wert) + '</td></tr>';
+    const kopf = '<header><h1>' + esc(b.name || 'Rechnung') + '</h1>' +
+      '<p class="firma-sub">' + esc([b.strasse, (b.plz || '') + ' ' + (b.ort || '')].filter(Boolean).join(' · ')) +
+      (b.tel ? ' · Tel. ' + esc(b.tel) : '') + (b.fax ? ' · Fax ' + esc(b.fax) : '') + '</p>' +
+      '<p class="firma-qs"><span>' + esc(b.zusatz || '') + '</span><span>Steuer-Nr. ' + esc(b.stnr || '') + '<br>QS-ID: ' + esc(b.qsid || '') + '</span></p></header>';
+    const emp = '<div class="empfaenger"><div>' + esc(rec.kundeName || '') + '</div><div>' + esc(rec.kundeStrasse || '') + '</div><div>' +
+      esc(((rec.kundePlz || '') + ' ' + (rec.kundeOrt || '')).trim()) + '</div></div>';
+    const meta = '<h2 class="titel">Rechnung</h2><table class="meta"><thead><tr><th>Nummer</th><th>Kunde</th><th>Datum</th></tr></thead><tbody><tr><td>' +
+      esc(rec.nummer || '') + '</td><td>' + esc(rec.kundeNr || '') + '</td><td>' + esc(deDate(rec.datum)) + '</td></tr></tbody></table>';
+    const table = '<table class="pos"><thead><tr><th>Menge</th><th>Verp.</th><th>Bezeichnung</th><th>Einheit/kg</th><th>E-preis</th><th>Betrag</th></tr></thead><tbody>' +
+      zeilen(ware) +
+      summe('Netto-Warenwert', v.netto7) +
+      summe('Umsatzsteuer', v.ust7, ' 7,0 %') +
+      '<tr class="sumrow strong"><td colspan="4"></td><td>Bruttowarenwert</td><td>' + geldZ(v.brutto7) + '</td></tr>' +
+      zeilen(pfand) +
+      summe('Netto-Warenwert', v.netto19) +
+      summe('Umsatzsteuer', v.ust19, ' 19,0 %') +
+      '<tr class="sumrow strong"><td colspan="4"></td><td>Bruttowarenwert</td><td>' + geldZ(v.brutto19) + '</td></tr>' +
+      '</tbody></table>' +
+      '<div class="total"><span>Rechnungsbetrag</span><span>' + geldZ(v.brutto) + '</span></div>';
+    const bank = '<footer class="bank"><div><b>Bankverbindung:</b><br>' + esc(b.bank || '') + '<br>IBAN: ' + esc(b.iban || '') + '<br>BIC: ' + esc(b.bic || '') + '</div>' +
+      (rec.zahlungsziel ? '<div>Zahlungsziel: ' + esc(rec.zahlungsziel) + '</div>' : '') +
+      '<div class="fuss">' + esc(b.fuss || '') + '</div><div class="seite">1</div></footer>';
+    return kopf + emp + meta + table + bank;
+  }
+  $('btn-blatt-druck').addEventListener('click', () => {
+    document.body.classList.add('druck-rechnung');
+    window.print();
+  });
+  window.addEventListener('afterprint', () => document.body.classList.remove('druck-rechnung'));
+  $('btn-blatt-zurueck').addEventListener('click', () => {
+    if (blattRec && blattRec.id && data.rechnungen.some(r => r.id === blattRec.id)) oeffneRechnung(blattRec.id);
+    else { $('blatt-wrap').hidden = true; $('rg-editor').hidden = false; }
+  });
+  $('btn-blatt-liste').addEventListener('click', zurListe);
+
+  // ---------- PDF → DATEV ----------
+  function loadPdfJs() {
+    if (window.pdfjsLib) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdfjs/pdf.worker.min.js';
+      return Promise.resolve(window.pdfjsLib);
+    }
+    if (pdfjsPromise) return pdfjsPromise;
+    pdfjsPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = './vendor/pdfjs/pdf.min.js';
+      s.onload = () => {
+        if (!window.pdfjsLib) { reject(new Error('PDF-Bibliothek fehlt')); return; }
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdfjs/pdf.worker.min.js';
+        resolve(window.pdfjsLib);
+      };
+      s.onerror = () => reject(new Error('Die PDF-Bibliothek konnte nicht geladen werden.'));
+      document.head.appendChild(s);
+    });
+    return pdfjsPromise;
+  }
+  async function pdfToText(file) {
+    const pdfjs = await loadPdfJs();
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const doc = await pdfjs.getDocument({ data: buf }).promise;
+    const parts = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const tc = await page.getTextContent();
+      parts.push(itemsToLines(tc.items));
+    }
+    return parts.join('\n');
+  }
+  function pdfSchritt() {
+    const step = pdfBatch.length ? ($('pdf-export').hidden ? 2 : 3) : 1;
+    document.querySelectorAll('#pdf-steps li').forEach(li => li.classList.toggle('now', +li.dataset.step === step));
+  }
+  function pruefKarte(rec) {
+    rec.pruefung = pruefeRechnung(rec);
+    rec.summe = rec.summe === '' || rec.summe == null ? rechnungWerte(rec).brutto : Number(rec.summe) || 0;
+    return rec.pruefung;
+  }
+  function renderPdfReview() {
+    const box = $('pdf-review');
+    if (!pdfBatch.length) { box.innerHTML = ''; $('pdf-export').hidden = true; pdfSchritt(); return; }
+    $('pdf-export').hidden = false;
+    box.innerHTML = pdfBatch.map((item, i) => {
+      const r = item.rechnung;
+      const dup = istDoppelteNummer(data.rechnungen, r.nummer);
+      const ok = r.pruefung && r.pruefung.ok && !dup;
+      const pill = dup ? '<span class="pdf-pill pill pill-dup">Schon vorhanden</span>' : (r.pruefung && r.pruefung.ok ? '<span class="pdf-pill pill pill-ok">Geprüft</span>' : '<span class="pdf-pill pill pill-warn">Bitte prüfen</span>');
+      const geld = (feld, label) => '<label>' + label + '<input data-i="' + i + '" data-f="' + feld + '" value="' + esc(fmtDe(r[feld] || 0)) + '" inputmode="decimal"></label>';
+      const pos = (r.positionen || []).filter(p => p.betrag > 0).slice(0, 8);
+      return '<article class="pdf-card" data-i="' + i + '"><div class="pdf-card head"><div><b>' + esc(item.dateiname || 'Rechnung') + '</b>' +
+        (item.beispiel ? ' <span class="bsp">Beispiel</span>' : '') + '<div class="hint pdf-hinweis">' + esc((r.pruefung && r.pruefung.hinweise || []).join(' · ')) + '</div></div>' + pill + '</div>' +
+        '<div class="grid">' +
+        '<label>Rechnungsnummer<input data-i="' + i + '" data-f="nummer" value="' + esc(r.nummer || '') + '"></label>' +
+        '<label>Kundennummer<input data-i="' + i + '" data-f="kundeNr" value="' + esc(r.kundeNr || '') + '"></label>' +
+        '<label>Datum<input data-i="' + i + '" data-f="datum" type="date" value="' + esc(r.datum || '') + '"></label>' +
+        '<label>Kundenname<input data-i="' + i + '" data-f="kundeName" value="' + esc(r.kundeName || '') + '"></label>' +
+        '<label>Straße<input data-i="' + i + '" data-f="kundeStrasse" value="' + esc(r.kundeStrasse || '') + '"></label>' +
+        '<label>PLZ<input data-i="' + i + '" data-f="kundePlz" value="' + esc(r.kundePlz || '') + '"></label>' +
+        '<label>Ort<input data-i="' + i + '" data-f="kundeOrt" value="' + esc(r.kundeOrt || '') + '"></label>' +
+        geld('netto7', 'Waren netto 7 %') + geld('ust7', 'USt 7 %') + geld('brutto7', 'Waren brutto 7 %') +
+        geld('netto19', 'Pfand netto 19 %') + geld('ust19', 'USt 19 %') + geld('brutto19', 'Pfand brutto 19 %') +
+        geld('summe', 'Rechnungsbetrag') +
+        '</div>' +
+        (pos.length ? '<ul class="mini-pos">' + pos.map(p => '<li>' + esc(fmtQty(p.menge)) + ' × ' + esc(p.bezeichnung) + ' · ' + eur(p.betrag) + '</li>').join('') + '</ul>' : '') +
+        '<div class="actions"><button type="button" data-take="' + i + '"' + (dup ? ' disabled' : '') + '>' + (dup ? 'Schon in der Liste' : (ok ? 'Diese übernehmen' : 'Trotzdem übernehmen')) + '</button></div></article>';
+    }).join('');
+    const geldFelder = ['netto7', 'ust7', 'brutto7', 'netto19', 'ust19', 'brutto19', 'summe'];
+    const ustAus = (netto, prozent) => Math.round(Math.round((Number(netto) || 0) * 100) * prozent / 100) / 100;
+    const schreibeKarte = i => {
+      const rec = pdfBatch[i].rechnung;
+      geldFelder.forEach(k => { if (Number.isNaN(rec[k])) rec[k] = 0; });
+      rec.pruefung = pruefeRechnung(rec);
+      const card = box.querySelector('article[data-i="' + i + '"]');
+      if (!card) return;
+      const dup = istDoppelteNummer(data.rechnungen, rec.nummer);
+      const pill = card.querySelector('.pdf-pill');
+      if (pill) {
+        pill.className = 'pdf-pill pill ' + (dup ? 'pill-dup' : rec.pruefung.ok ? 'pill-ok' : 'pill-warn');
+        pill.textContent = dup ? 'Schon vorhanden' : rec.pruefung.ok ? 'Geprüft' : 'Bitte prüfen';
+      }
+      const hint = card.querySelector('.pdf-hinweis');
+      if (hint) hint.textContent = (rec.pruefung.hinweise || []).join(' · ');
+      const btn = card.querySelector('[data-take]');
+      if (btn) {
+        btn.disabled = !!dup;
+        btn.textContent = dup ? 'Schon in der Liste' : (rec.pruefung.ok ? 'Diese übernehmen' : 'Trotzdem übernehmen');
+      }
+    };
+    box.querySelectorAll('input[data-f]').forEach(inp => inp.addEventListener('input', () => {
+      const i = +inp.dataset.i;
+      const rec = pdfBatch[i].rechnung;
+      const f = inp.dataset.f;
+      if (geldFelder.includes(f)) rec[f] = inp.value.trim() === '' ? 0 : parseNum(inp.value);
+      else rec[f] = inp.value.trim();
+      if (f === 'kundeNr') rec.debitor = rec.kundeNr;
+      schreibeKarte(i);
+    }));
+    box.querySelectorAll('input[data-f]').forEach(inp => inp.addEventListener('change', () => {
+      const i = +inp.dataset.i;
+      const rec = pdfBatch[i].rechnung;
+      const f = inp.dataset.f;
+      if (f === 'netto7' || f === 'ust7') {
+        rec.ust7 = ustAus(rec.netto7, 7);
+        rec.brutto7 = Math.round(((+rec.netto7 || 0) + rec.ust7) * 100) / 100;
+      }
+      if (f === 'netto19' || f === 'ust19') {
+        rec.ust19 = ustAus(rec.netto19, 19);
+        rec.brutto19 = Math.round(((+rec.netto19 || 0) + rec.ust19) * 100) / 100;
+      }
+      if (f !== 'summe' && geldFelder.includes(f)) rec.summe = Math.round(((+rec.brutto7 || 0) + (+rec.brutto19 || 0)) * 100) / 100;
+      const card = box.querySelector('article[data-i="' + i + '"]');
+      if (card) geldFelder.forEach(feld => {
+        if (feld === f) return;
+        const el = card.querySelector('input[data-f="' + feld + '"]');
+        if (el) el.value = fmtDe(rec[feld] || 0);
+      });
+      schreibeKarte(i);
+    }));
+    box.querySelectorAll('[data-take]').forEach(b => b.addEventListener('click', () => uebernehmeKarten([pdfBatch[+b.dataset.take]])));
+    pdfSchritt();
+    kontenHinweis();
+  }
+  async function verarbeitePdfs(files) {
+    const liste = [...files].filter(f => f && (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)));
+    if (!liste.length) { $('pdf-status').textContent = 'Bitte PDF-Dateien wählen.'; return; }
+    $('pdf-status').textContent = 'Lese ' + liste.length + (liste.length === 1 ? ' PDF …' : ' PDFs …');
+    const neu = [];
+    for (let i = 0; i < liste.length; i++) {
+      $('pdf-status').textContent = 'Lese ' + (i + 1) + ' von ' + liste.length + ' …';
+      try {
+        const text = await pdfToText(liste[i]);
+        const rec = text && text.trim().length > 20 ? parseInvoiceText(text) : leereRechnung();
+        if (!(text && text.trim().length > 20)) rec.pruefung.hinweise.unshift('In der PDF steht kein lesbarer Text. Bitte die Beträge eintragen.');
+        neu.push({ id: uid(), dateiname: liste[i].name, rechnung: rec });
+      } catch (err) {
+        const rec = leereRechnung();
+        rec.pruefung.hinweise = ['Diese PDF konnte nicht gelesen werden. Beträge bitte von Hand eintragen.'];
+        neu.push({ id: uid(), dateiname: liste[i].name, rechnung: rec });
+      }
+    }
+    pdfBatch = pdfBatch.concat(neu);
+    $('pdf-status').textContent = neu.length + (neu.length === 1 ? ' Rechnung gelesen.' : ' Rechnungen gelesen.') + ' Bitte kurz prüfen.';
+    renderPdfReview();
+  }
+  let lastBatch = 0;
+  function aufnehmen(list) {
+    const now = Date.now();
+    if (now - lastBatch < 400) return;
+    lastBatch = now;
+    verarbeitePdfs(list);
+  }
+  $('pdf-files').addEventListener('change', () => { aufnehmen($('pdf-files').files); $('pdf-files').value = ''; });
+  ['dragenter', 'dragover'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.add('over'); }));
+  ['dragleave', 'drop'].forEach(ev => $('drop').addEventListener(ev, e => { e.preventDefault(); $('drop').classList.remove('over'); }));
+  $('drop').addEventListener('drop', e => {
+    const files = [...(e.dataTransfer && e.dataTransfer.files || [])];
+    if (files.length) aufnehmen(files);
+  });
+  function uebernehmeKarten(karten) {
+    let n = 0, uebersprungen = 0, kundenNeu = 0;
+    karten.forEach(item => {
+      const r = item.rechnung;
+      if (!r.nummer) { uebersprungen++; return; }
+      if (istDoppelteNummer(data.rechnungen, r.nummer)) { uebersprungen++; return; }
+      if (!(data.kunden || []).some(k => (r.kundeNr && String(k.nr) === String(r.kundeNr)) || (!r.kundeNr && k.name === r.kundeName))) {
+        if (r.kundeName || r.kundeNr) {
+          data.kunden.push({
+            id: uid(), nr: r.kundeNr || '', name: r.kundeName || ('Kunde ' + r.kundeNr),
+            strasse: r.kundeStrasse || '', plz: r.kundePlz || '', ort: r.kundeOrt || '',
+            zahlungsziel: '', notiz: 'aus PDF'
+          });
+          kundenNeu++;
+        }
+      }
+      const v = rechnungWerte(r);
+      data.rechnungen.push({
+        id: uid(), nummer: String(r.nummer).trim(), datum: r.datum, status: 'offen',
+        kundeNr: r.kundeNr || '', debitor: r.kundeNr || '', kundeName: r.kundeName || '',
+        kundeStrasse: r.kundeStrasse || '', kundePlz: r.kundePlz || '', kundeOrt: r.kundeOrt || '',
+        zahlungsziel: '', positionen: r.positionen || [],
+        netto7: v.netto7, ust7: v.ust7, brutto7: v.brutto7, netto19: v.netto19, ust19: v.ust19, brutto19: v.brutto19,
+        summe: r.summe || v.brutto, quelle: item.beispiel ? 'beispiel' : 'pdf', beispiel: !!item.beispiel
+      });
+      const num = parseInt(r.nummer, 10);
+      if (num && num >= (parseInt(settings().nextNr, 10) || 0)) settings().nextNr = num + 1;
+      n++;
+    });
+    save(); renderAll(); renderPdfReview();
+    $('pdf-msg').textContent = n + ' übernommen' + (uebersprungen ? ', ' + uebersprungen + ' übersprungen (Nummer fehlt oder ist schon da)' : '') +
+      (kundenNeu ? '. ' + kundenNeu + ' neue Kunden im Katalog.' : '.');
+  }
+  $('btn-pdf-uebernehmen').addEventListener('click', () => {
+    if (!pdfBatch.length) return;
+    uebernehmeKarten(pdfBatch);
+  });
+  $('btn-pdf-datev').addEventListener('click', () => {
+    const liste = pdfBatch.map(x => x.rechnung).filter(r => r && r.status !== 'storniert');
+    const x = datevFromRechnungen(liste, datevOpt());
+    if (!x.anzahl) { $('pdf-msg').textContent = 'Keine Buchung – bitte Beträge prüfen.'; return; }
+    const dup = liste.filter(r => istDoppelteNummer(data.rechnungen, r.nummer)).map(r => r.nummer);
+    downloadDatev('EXTF_Buchungsstapel_' + x.von.slice(0, 7) + '.csv', x.text);
+    $('pdf-msg').textContent = x.anzahl + ' Buchungen für ' + x.zeitraum + ' heruntergeladen.' +
+      (dup.length ? ' Achtung: Nummer ' + dup.join(', ') + ' ist schon in den Rechnungen. Nicht doppelt in DATEV importieren.' : '');
+    pdfSchritt();
+  });
+
+  // ---------- Sicherung ----------
+  $('btn-backup').addEventListener('click', () => {
+    download('hofladen-buch_sicherung_' + today() + '.json', JSON.stringify(Object.assign({ app: 'hofladen-buch' }, data), null, 2), 'application/json');
+    $('export-msg').textContent = 'Sicherung gespeichert. Darin sind Kunden (' + data.kunden.length + ') und Artikel (' + data.artikel.length + ').';
+  });
+  $('file-import').addEventListener('change', ev => {
+    const f = ev.target.files[0]; if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => {
+      try {
+        const o = JSON.parse(rd.result);
+        if (!validData(o)) throw new Error('Format');
+        if (!confirm('Die Sicherung ersetzt Buchungen, Kunden und Artikel auf diesem Gerät. Fortfahren?')) return;
+        data = normalizeData({
+          einnahmen: o.einnahmen, ausgaben: o.ausgaben, rechnungen: o.rechnungen,
+          kunden: o.kunden, artikel: o.artikel, settings: o.settings
+        });
+        editor = null; pdfBatch = [];
+        $('rg-editor').hidden = true; $('blatt-wrap').hidden = true; $('rg-liste').hidden = false;
+        fillBetrieb(); fillDatev(); renderAll();
+        $('export-msg').textContent = 'Sicherung geladen. Kunden: ' + data.kunden.length + ', Artikel: ' + data.artikel.length + ', Rechnungen: ' + data.rechnungen.length + '.';
+      } catch (e) { alert('Diese Datei ist keine Hofladen-Buch-Sicherung.'); }
+      ev.target.value = '';
+    };
+    rd.readAsText(f);
+  });
+  $('btn-beispiel').addEventListener('click', () => {
+    const m = $('monat').value || today().slice(0, 7);
+    if ((data.einnahmen.length || data.ausgaben.length) && !confirm('Beispieldaten zu den vorhandenen Buchungen hinzufügen?')) return;
+    const b = beispielDaten(m);
+    data.einnahmen = data.einnahmen.concat(b.einnahmen.map(x => Object.assign({}, x, { id: uid() })));
+    data.ausgaben = data.ausgaben.concat(b.ausgaben.map(x => Object.assign({}, x, { id: uid() })));
+    $('monat').value = m;
+    save(); renderAll();
+    $('export-msg').textContent = 'Beispieldaten für ' + m + ' geladen. Kunden und Artikel bleiben unverändert.';
+  });
+  $('btn-clear').addEventListener('click', () => {
+    if (!confirm('Kasse, Ausgaben und Rechnungen auf diesem Gerät löschen? Kunden, Artikel und Betrieb bleiben erhalten.')) return;
+    data.einnahmen = []; data.ausgaben = []; data.rechnungen = [];
+    editor = null;
+    save(); renderAll(); zurListe();
+    $('export-msg').textContent = 'Buchungen gelöscht. Der Katalog ist noch da.';
+  });
+
+  function renderAll() {
+    renderEin(); renderAus(); renderUebersicht(); renderAbschluss(); renderRechnungsliste(); renderKunden(); renderArtikel();
+  }
+  fillBetrieb();
   fillDatev();
-  fillSettings();
   $('dok-zeitraum').value = 'm' + (new Date().getMonth() + 1);
-  (function () { const g = settings().gezUst && settings().gezUst[$('dok-jahr').value || String(new Date().getFullYear())]; if (g) $('dok-gez').value = String(g).replace('.', ','); })();
+  (function () {
+    const g = settings().gezUst && settings().gezUst[$('dok-jahr').value || String(new Date().getFullYear())];
+    if (g) $('dok-gez').value = String(g).replace('.', ',');
+  })();
   previewEin(); previewAus(); renderAll();
 
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
   }
-})(typeof window !== 'undefined' ? window : globalThis);
+})();
