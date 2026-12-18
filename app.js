@@ -25,6 +25,78 @@
     return String(Math.round(x * 1000) / 1000).replace('.', ',');
   };
 
+  const sperreOverlay = $('sperre');
+  const sperreForm = $('sperre-form');
+  const sperrePass = $('sperre-pass');
+  const sperreFehler = $('sperre-fehler');
+  const sperreBleib = $('sperre-bleib');
+
+  function sperreMerken(bleiben) {
+    try { localStorage.removeItem(L.SPERR_KEY); } catch (e) { /* Speicher nicht da */ }
+    try { sessionStorage.removeItem(L.SPERR_KEY); } catch (e) { /* Speicher nicht da */ }
+    try {
+      (bleiben ? localStorage : sessionStorage).setItem(L.SPERR_KEY, L.SPERR_HASH);
+    } catch (e) { /* nur bis zum Schließen offen */ }
+  }
+  function sperreVergessen() {
+    try { localStorage.removeItem(L.SPERR_KEY); } catch (e) { /* Speicher nicht da */ }
+    try { sessionStorage.removeItem(L.SPERR_KEY); } catch (e) { /* Speicher nicht da */ }
+  }
+  function sperreAuf() {
+    if (sperreOverlay) sperreOverlay.style.transition = '';
+    document.documentElement.classList.add('offen');
+    if (sperreOverlay) {
+      sperreOverlay.inert = true;
+      sperreOverlay.setAttribute('aria-hidden', 'true');
+    }
+    if (sperreFehler) sperreFehler.hidden = true;
+    if (sperrePass) {
+      sperrePass.value = '';
+      sperrePass.removeAttribute('aria-invalid');
+    }
+  }
+  function sperreZu() {
+    if (sperreOverlay) sperreOverlay.style.transition = 'none';
+    document.documentElement.classList.remove('offen');
+    if (sperreOverlay) {
+      sperreOverlay.inert = false;
+      sperreOverlay.removeAttribute('aria-hidden');
+    }
+    if (sperreFehler) sperreFehler.hidden = true;
+    if (sperreBleib) sperreBleib.checked = true;
+    if (sperrePass) {
+      sperrePass.value = '';
+      sperrePass.removeAttribute('aria-invalid');
+      sperrePass.focus();
+      sperrePass.select();
+    }
+  }
+  if (document.documentElement.classList.contains('offen')) sperreAuf();
+  else if (sperrePass) sperrePass.focus();
+  if (sperreForm) sperreForm.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    if (!sperrePass || sperreForm.dataset.busy === '1') return;
+    sperreForm.dataset.busy = '1';
+    let ok = false;
+    try { ok = await L.passwortPasst(sperrePass.value); } catch (e) { ok = false; }
+    sperreForm.dataset.busy = '';
+    if (!ok) {
+      if (sperreFehler) sperreFehler.hidden = false;
+      sperrePass.setAttribute('aria-invalid', 'true');
+      sperrePass.value = '';
+      sperrePass.focus();
+      sperrePass.select();
+      return;
+    }
+    sperreMerken(!!(sperreBleib && sperreBleib.checked));
+    sperreAuf();
+  });
+  const btnSperren = $('btn-sperren');
+  if (btnSperren) btnSperren.addEventListener('click', () => {
+    sperreVergessen();
+    sperreZu();
+  });
+
   let data = load();
   let editor = null;
   let blattRec = null;
