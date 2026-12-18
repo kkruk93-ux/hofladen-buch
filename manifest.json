@@ -1,7 +1,7 @@
 {
-  "name": "Hofladen-Buch (Demo)",
+  "name": "Hofladen-Buch",
   "short_name": "Hofladen-Buch",
-  "description": "Hilfswerkzeug für Hofläden: Tageseinnahmen, Ausgaben, Monatsübersicht und Export. Daten nur lokal.",
+  "description": "Rechnungen, PDF nach DATEV, Kasse und Katalog für den Hofladen. Daten nur auf diesem Gerät.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

@@ -3,9 +3,11 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#2f6b3a">
-<meta name="description" content="Hilfswerkzeug für Hofläden: Tageseinnahmen, Ausgaben, Monatsübersicht und Export.">
-<title>Hofladen-Buch (Demo)</title>
+<meta name="theme-color" content="#1f6b3a">
+<meta name="description" content="Rechnungen, PDF nach DATEV, Kasse und Katalog für Brückner GdbR. Alle Daten bleiben auf diesem Gerät.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Hofladen-Buch</title>
 <link rel="manifest" href="./manifest.json">
 <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
 <link rel="apple-touch-icon" href="./icons/icon-192.png">
@@ -13,146 +15,324 @@
 </head>
 <body>
 <header>
-  <h1>Hofladen-Buch <span class="badge">Demo</span></h1>
-  <p class="sub">Tageseinnahmen aus dem Z-Bon, Ausgaben und Monatsübersicht – alle Daten bleiben nur auf diesem Gerät.</p>
+  <div class="brand">
+    <h1>Hofladen-Buch</h1>
+    <p class="sub" id="brand-sub">Rechnungen, Kasse und DATEV – alles bleibt auf diesem Gerät.</p>
+  </div>
 </header>
 
-<nav class="tabs" role="tablist">
-  <button class="tab active" data-tab="einnahmen" role="tab">Tageseinnahmen</button>
-  <button class="tab" data-tab="ausgaben" role="tab">Ausgaben</button>
-  <button class="tab" data-tab="monat" role="tab">Monatsübersicht</button>
-  <button class="tab" data-tab="export" role="tab">Export / Backup</button>
-  <button class="tab" data-tab="abschluss" role="tab">Abschluss / Dokumente</button>
+<nav class="tabs" role="tablist" aria-label="Bereiche">
+  <button class="tab active" data-tab="uebersicht" type="button">Übersicht</button>
+  <button class="tab" data-tab="pdf" type="button">PDF → DATEV</button>
+  <button class="tab" data-tab="rechnungen" type="button">Rechnungen</button>
+  <button class="tab" data-tab="kasse" type="button">Kasse &amp; Ausgaben</button>
+  <button class="tab" data-tab="abschluss" type="button">DATEV &amp; Abschluss</button>
+  <button class="tab" data-tab="stammdaten" type="button">Stammdaten</button>
 </nav>
 
 <main>
-  <!-- TAGESEINNAHMEN -->
-  <section id="tab-einnahmen" class="panel">
-    <h2>Tageseinnahmen (Z-Bon)</h2>
-    <form id="form-ein" autocomplete="off">
-      <input type="hidden" id="ein-id">
-      <div class="grid">
-        <label>Datum
-          <input type="date" id="ein-datum" required>
-        </label>
-        <label>Bar (€)
-          <input type="text" inputmode="decimal" id="ein-bar" placeholder="0,00">
-        </label>
-        <label>Karte (€)
-          <input type="text" inputmode="decimal" id="ein-karte" placeholder="0,00">
-        </label>
-        <label>Brutto-Umsatz 7 % USt (€)
-          <input type="text" inputmode="decimal" id="ein-b7" placeholder="0,00">
-        </label>
-        <label>Brutto-Umsatz 19 % USt (€)
-          <input type="text" inputmode="decimal" id="ein-b19" placeholder="0,00">
-        </label>
-      </div>
-      <div class="calc" id="ein-calc">–</div>
-      <p class="warn" id="ein-warn" hidden></p>
-      <div class="actions">
-        <button type="submit" class="primary" id="ein-save">Tag speichern</button>
-        <button type="button" id="ein-cancel" hidden>Abbrechen</button>
-      </div>
-    </form>
-
-    <h3>Erfasste Tage</h3>
-    <div class="tablewrap">
-      <table id="tbl-ein">
-        <thead><tr><th>Datum</th><th>Bar</th><th>Karte</th><th>Brutto 7 %</th><th>Brutto 19 %</th><th>Netto</th><th>USt</th><th></th></tr></thead>
-        <tbody></tbody>
-      </table>
+  <!-- ÜBERSICHT -->
+  <section id="tab-uebersicht" class="panel">
+    <h2>Übersicht</h2>
+    <p class="lead">Ladenkasse und Großhandels-Rechnungen zusammen. Eine Rechnung nicht noch einmal als Tageseinnahme eintragen.</p>
+    <div class="actions">
+      <button type="button" class="primary" id="goto-neu">Neue Rechnung</button>
+      <button type="button" data-goto="pdf">PDF → DATEV</button>
+      <button type="button" data-goto="kasse">Tageseinnahme</button>
+      <button type="button" data-goto="stammdaten">Kunden &amp; Artikel</button>
     </div>
-  </section>
-
-  <!-- AUSGABEN -->
-  <section id="tab-ausgaben" class="panel" hidden>
-    <h2>Ausgaben / Eingangsrechnungen</h2>
-    <form id="form-aus" autocomplete="off">
-      <input type="hidden" id="aus-id">
-      <div class="grid">
-        <label>Datum
-          <input type="date" id="aus-datum" required>
-        </label>
-        <label>Lieferant
-          <input type="text" id="aus-lief" placeholder="z. B. Großhandel">
-        </label>
-        <label>Kategorie
-          <select id="aus-kat">
-            <option>Ware</option>
-            <option>Verpackung</option>
-            <option>Miete</option>
-            <option>Kraftstoff</option>
-            <option>Sonstiges</option>
-          </select>
-        </label>
-        <label>Betrag brutto (€)
-          <input type="text" inputmode="decimal" id="aus-brutto" placeholder="0,00" required>
-        </label>
-        <label>USt-Satz
-          <select id="aus-satz">
-            <option value="7">7 %</option>
-            <option value="19">19 %</option>
-            <option value="0">0 % (keine USt)</option>
-          </select>
-        </label>
-      </div>
-      <div class="calc" id="aus-calc">–</div>
-      <div class="actions">
-        <button type="submit" class="primary" id="aus-save">Ausgabe speichern</button>
-        <button type="button" id="aus-cancel" hidden>Abbrechen</button>
-      </div>
-    </form>
-
-    <h3>Erfasste Ausgaben</h3>
-    <div class="tablewrap">
-      <table id="tbl-aus">
-        <thead><tr><th>Datum</th><th>Lieferant</th><th>Kategorie</th><th>Brutto</th><th>Satz</th><th>Netto</th><th>Vorsteuer</th><th></th></tr></thead>
-        <tbody></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- MONATSÜBERSICHT -->
-  <section id="tab-monat" class="panel" hidden>
-    <h2>Monatsübersicht</h2>
     <label class="inline">Monat <input type="month" id="monat"></label>
     <div class="cards" id="mon-cards"></div>
+    <h3>Offene Rechnungen</h3>
+    <div id="offen-liste"></div>
     <h3>Einnahmen und Ausgaben pro Tag</h3>
     <div class="chartwrap"><svg id="chart" viewBox="0 0 800 300" role="img" aria-label="Balkendiagramm Einnahmen und Ausgaben pro Tag"></svg></div>
-    <p class="legend"><span class="sw ein"></span> Einnahmen (brutto) &nbsp; <span class="sw aus"></span> Ausgaben (brutto)</p>
+    <p class="legend"><span class="sw ein"></span> Einnahmen (Kasse und Rechnungen) &nbsp; <span class="sw aus"></span> Ausgaben</p>
   </section>
 
-  <!-- EXPORT -->
-  <section id="tab-export" class="panel" hidden>
-    <h2>Export für den Steuerberater</h2>
-    <label class="inline">Monat <input type="month" id="csv-monat"></label>
+  <!-- PDF → DATEV -->
+  <section id="tab-pdf" class="panel" hidden>
+    <h2>PDF → DATEV</h2>
+    <p class="lead">Fertige Rechnungen als PDF hineinziehen. Das Programm liest die Beträge und baut die DATEV-Datei. Nichts wird hochgeladen.</p>
+    <ol class="steps" id="pdf-steps">
+      <li data-step="1" class="now"><b>1</b><span>PDFs hier reinziehen<small>einzeln oder mehrere</small></span></li>
+      <li data-step="2"><b>2</b><span>Kurz prüfen<small>grüne Karte ist in Ordnung</small></span></li>
+      <li data-step="3"><b>3</b><span>DATEV speichern<small>oder in die Liste übernehmen</small></span></li>
+    </ol>
+    <label class="drop" id="drop">
+      <input id="pdf-files" type="file" accept="application/pdf,.pdf" multiple>
+      <span class="drop-title">PDFs hier reinziehen</span>
+      <span>oder tippen und Dateien auswählen</span>
+    </label>
     <div class="actions">
-      <button type="button" class="primary" id="btn-csv">CSV-Datei für den Monat herunterladen</button>
+      <button type="button" id="btn-beispiel-pdf">Beispiel-Rechnung (Nr. 42964) testen</button>
     </div>
-    <p class="hint">Die CSV-Datei verwendet Semikolon als Trennzeichen und Komma als Dezimalzeichen (öffnet sich direkt in deutschem Excel).</p>
-
-    <h2>Backup</h2>
-    <div class="actions">
-      <button type="button" id="btn-backup">Backup als JSON speichern</button>
-      <label class="filebtn">Backup aus JSON laden<input type="file" id="file-import" accept="application/json,.json" hidden></label>
+    <p id="pdf-status" class="hint" role="status"></p>
+    <div id="pdf-review"></div>
+    <div id="pdf-export" hidden>
+      <h3>DATEV-Datei für diese PDFs</h3>
+      <div class="grid">
+        <label>Kontenrahmen
+          <select id="pdf-skr">
+            <option value="03">SKR03</option>
+            <option value="04">SKR04</option>
+          </select>
+        </label>
+        <label>Debitor
+          <select id="pdf-debitor">
+            <option value="kunde">Kundennummer (z. B. 20050)</option>
+            <option value="basis">10000 + Kundennummer</option>
+          </select>
+        </label>
+        <label id="pdf-basis-wrap">Start der Debitoren
+          <input id="pdf-basis" inputmode="numeric" value="10000">
+        </label>
+        <label>Datei-Format
+          <select id="pdf-encoding">
+            <option value="cp1252">Windows-1252 (für DATEV)</option>
+            <option value="utf8">UTF-8</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint" id="pdf-konten-hinweis"></p>
+      <div class="actions">
+        <button type="button" class="primary" id="btn-pdf-datev">DATEV-Datei herunterladen</button>
+        <button type="button" id="btn-pdf-uebernehmen">In die Rechnungen übernehmen</button>
+      </div>
+      <p class="msg" id="pdf-msg" role="status"></p>
     </div>
-    <p class="hint">Beim Laden eines Backups werden die aktuellen Daten auf diesem Gerät ersetzt.</p>
-
-    <h2>Beispieldaten</h2>
-    <div class="actions">
-      <button type="button" id="btn-beispiel">Beispieldaten laden</button>
-      <button type="button" class="danger" id="btn-clear">Alle Daten löschen</button>
-    </div>
-    <p class="hint">Beispieldaten sind frei erfunden und nur zum Ausprobieren gedacht; sie sind in Listen mit „Beispiel“ markiert.</p>
-    <p class="msg" id="export-msg"></p>
   </section>
-</main>
 
-  <!-- ABSCHLUSS / DOKUMENTE -->
+  <!-- RECHNUNGEN -->
+  <section id="tab-rechnungen" class="panel" hidden>
+    <div id="rg-liste">
+      <div class="row-between">
+        <h2>Rechnungen</h2>
+        <button type="button" class="primary" id="rg-neu">Neue Rechnung</button>
+      </div>
+      <div class="grid filters">
+        <label>Suche
+          <input id="rg-suche" type="search" placeholder="Nummer oder Kunde" autocomplete="off">
+        </label>
+        <label>Status
+          <select id="rg-filter">
+            <option value="alle">Alle</option>
+            <option value="offen">Offen</option>
+            <option value="bezahlt">Bezahlt</option>
+            <option value="storniert">Storniert</option>
+          </select>
+        </label>
+      </div>
+      <div class="tablewrap">
+        <table id="tbl-rg">
+          <thead><tr><th>Nummer</th><th>Datum</th><th class="txt">Kunde</th><th>Betrag</th><th>Status</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="rg-editor" hidden>
+      <div class="row-between">
+        <h2 id="rg-editor-titel">Neue Rechnung</h2>
+        <button type="button" id="rg-zur-liste">Zur Liste</button>
+      </div>
+      <p class="hint">Kunde oder Artikel fehlt? Legen Sie ihn hier an. Die Rechnung und alle Mengen bleiben stehen.</p>
+      <div class="grid">
+        <label>Rechnungsnummer
+          <input id="rg-nummer" inputmode="numeric" autocomplete="off">
+        </label>
+        <label>Datum
+          <input type="date" id="rg-datum">
+        </label>
+        <label>Kundennummer
+          <input id="rg-knr" inputmode="numeric" autocomplete="off">
+        </label>
+        <label>Zahlungsziel
+          <input id="rg-ziel" list="ziele" placeholder="z. B. 14 Tage" autocomplete="off">
+        </label>
+      </div>
+      <div class="inline-add">
+        <label class="grow">Kunde
+          <select id="rg-kunde"></select>
+        </label>
+        <button type="button" id="btn-schnell-kunde">Neuer Kunde</button>
+      </div>
+      <div id="schnell-kunde" class="schnell" hidden>
+        <h3>Neuer Kunde</h3>
+        <p class="hint">Wird gespeichert und in diese Rechnung eingesetzt. Die Positionen bleiben.</p>
+        <div class="grid">
+          <label>Nummer<input id="sk-nr" inputmode="numeric" autocomplete="off"></label>
+          <label>Name<input id="sk-name" autocomplete="off"></label>
+          <label>Straße<input id="sk-strasse" autocomplete="off"></label>
+          <label>PLZ<input id="sk-plz" inputmode="numeric" autocomplete="off"></label>
+          <label>Ort<input id="sk-ort" autocomplete="off"></label>
+          <label>Zahlungsziel<input id="sk-ziel" list="ziele" placeholder="z. B. 14 Tage" autocomplete="off"></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="primary" id="sk-save">Kunde übernehmen</button>
+          <button type="button" id="sk-cancel">Schließen</button>
+        </div>
+      </div>
+      <div class="grid">
+        <label>Name auf der Rechnung<input id="rg-name" autocomplete="off"></label>
+        <label>Straße<input id="rg-strasse" autocomplete="off"></label>
+        <label>PLZ<input id="rg-plz" inputmode="numeric" autocomplete="off"></label>
+        <label>Ort<input id="rg-ort" autocomplete="off"></label>
+      </div>
+      <div class="seg" id="rg-status" role="group" aria-label="Status">
+        <button type="button" data-status="offen">Offen</button>
+        <button type="button" data-status="bezahlt">Bezahlt</button>
+        <button type="button" data-status="storniert">Storniert</button>
+      </div>
+      <p class="hint">Offen und Bezahlt zählen am Rechnungsdatum in Übersicht, ELSTER, EÜR und DATEV. Storniert zählt nicht mit.</p>
+
+      <h3>Ware, 7 % Umsatzsteuer</h3>
+      <p class="hint">Betrag = Menge × Einheit/kg × Preis. Menge 0 erscheint auf dem Ausdruck als Strich.</p>
+      <div class="quickadd">
+        <select id="qa-artikel" aria-label="Artikel wählen"></select>
+        <input id="qa-menge" inputmode="decimal" placeholder="Menge" aria-label="Menge">
+        <button type="button" class="primary" id="qa-add">Hinzufügen</button>
+        <button type="button" id="btn-schnell-artikel">Neuer Artikel</button>
+        <button type="button" id="btn-artikelliste">Alle Artikel einsetzen</button>
+      </div>
+      <div id="schnell-artikel" class="schnell" hidden>
+        <h3>Neuer Artikel</h3>
+        <p class="hint">Kommt in den Katalog und als Zeile in diese Rechnung. Die anderen Zeilen bleiben.</p>
+        <div class="grid">
+          <label>Verp.-Code<input id="sa-code" placeholder="z. B. K154" autocomplete="off"></label>
+          <label>Bezeichnung<input id="sa-name" autocomplete="off"></label>
+          <label>Einheit / kg<input id="sa-einheit" inputmode="decimal" placeholder="1" autocomplete="off"></label>
+          <label>Preis €<input id="sa-preis" inputmode="decimal" placeholder="0,00" autocomplete="off"></label>
+          <label>Umsatzsteuer
+            <select id="sa-satz"><option value="7">7 %</option><option value="19">19 %</option></select>
+          </label>
+          <label>Art
+            <select id="sa-kat">
+              <option value="Ware">Ware</option>
+              <option value="Leergut">Leergut / Pfand</option>
+              <option value="Sonstiges">Sonstiges</option>
+            </select>
+          </label>
+          <label>Menge auf dieser Rechnung<input id="sa-menge" inputmode="decimal" placeholder="0" autocomplete="off"></label>
+        </div>
+        <div class="actions">
+          <button type="button" class="primary" id="sa-save">Artikel übernehmen</button>
+          <button type="button" id="sa-cancel">Schließen</button>
+        </div>
+      </div>
+      <div id="rg-ware" class="zeilen"></div>
+
+      <h3>Pfand und Leergut, 19 % Umsatzsteuer</h3>
+      <p class="hint">Betrag = Menge × Preis. Pfandgeld Pool ist mit 3,86 € hinterlegt.</p>
+      <div id="rg-pfand" class="zeilen"></div>
+
+      <div class="summenleiste" id="rg-summe">
+        <div><span>Ware netto</span><b id="ed-n7">0,00 €</b></div>
+        <div><span>USt 7 %</span><b id="ed-u7">0,00 €</b></div>
+        <div><span>Ware brutto</span><b id="ed-b7">0,00 €</b></div>
+        <div><span>Pfand netto</span><b id="ed-n19">0,00 €</b></div>
+        <div><span>USt 19 %</span><b id="ed-u19">0,00 €</b></div>
+        <div><span>Pfand brutto</span><b id="ed-b19">0,00 €</b></div>
+        <div class="summen-gross"><span>Rechnungsbetrag</span><b id="ed-sum">0,00 €</b></div>
+      </div>
+      <div class="actions">
+        <button type="button" class="primary" id="rg-save">Rechnung speichern</button>
+        <button type="button" id="rg-druck-direkt">Druckvorschau</button>
+        <button type="button" id="rg-abbrechen">Abbrechen</button>
+      </div>
+      <p class="msg" id="rg-msg" role="status"></p>
+    </div>
+
+    <div id="blatt-wrap" class="blatt-wrap" hidden>
+      <div class="actions no-print">
+        <button type="button" id="btn-blatt-zurueck">Zurück zur Rechnung</button>
+        <button type="button" id="btn-blatt-liste">Zur Liste</button>
+        <button type="button" class="primary" id="btn-blatt-druck">Drucken / Als PDF speichern</button>
+      </div>
+      <p class="hint no-print" id="blatt-hinweis"></p>
+      <article id="blatt" class="blatt"></article>
+    </div>
+  </section>
+
+  <!-- KASSE -->
+  <section id="tab-kasse" class="panel" hidden>
+    <h2>Kasse &amp; Ausgaben</h2>
+    <div class="subtabs" role="tablist">
+      <button type="button" class="subtab active" data-sub="ein">Tageseinnahmen</button>
+      <button type="button" class="subtab" data-sub="aus">Ausgaben</button>
+    </div>
+    <div id="kasse-ein">
+      <h3>Tageseinnahmen (Z-Bon)</h3>
+      <form id="form-ein" autocomplete="off">
+        <input type="hidden" id="ein-id">
+        <div class="grid">
+          <label>Datum<input type="date" id="ein-datum" required></label>
+          <label>Bar (€)<input type="text" inputmode="decimal" id="ein-bar" placeholder="0,00"></label>
+          <label>Karte (€)<input type="text" inputmode="decimal" id="ein-karte" placeholder="0,00"></label>
+          <label>Brutto-Umsatz 7 % USt (€)<input type="text" inputmode="decimal" id="ein-b7" placeholder="0,00"></label>
+          <label>Brutto-Umsatz 19 % USt (€)<input type="text" inputmode="decimal" id="ein-b19" placeholder="0,00"></label>
+        </div>
+        <div class="calc" id="ein-calc">–</div>
+        <p class="warn" id="ein-warn" hidden></p>
+        <div class="actions">
+          <button type="submit" class="primary" id="ein-save">Tag speichern</button>
+          <button type="button" id="ein-cancel" hidden>Abbrechen</button>
+        </div>
+      </form>
+      <h3>Erfasste Tage</h3>
+      <div class="tablewrap">
+        <table id="tbl-ein">
+          <thead><tr><th>Datum</th><th>Bar</th><th>Karte</th><th>Brutto 7 %</th><th>Brutto 19 %</th><th>Netto</th><th>USt</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <div id="kasse-aus" hidden>
+      <h3>Ausgaben / Eingangsrechnungen</h3>
+      <form id="form-aus" autocomplete="off">
+        <input type="hidden" id="aus-id">
+        <div class="grid">
+          <label>Datum<input type="date" id="aus-datum" required></label>
+          <label>Lieferant<input type="text" id="aus-lief" placeholder="z. B. Großhandel"></label>
+          <label>Kategorie
+            <select id="aus-kat">
+              <option>Ware</option>
+              <option>Verpackung</option>
+              <option>Miete</option>
+              <option>Kraftstoff</option>
+              <option>Sonstiges</option>
+            </select>
+          </label>
+          <label>Betrag brutto (€)<input type="text" inputmode="decimal" id="aus-brutto" placeholder="0,00" required></label>
+          <label>USt-Satz
+            <select id="aus-satz">
+              <option value="7">7 %</option>
+              <option value="19">19 %</option>
+              <option value="0">0 % (keine USt)</option>
+            </select>
+          </label>
+        </div>
+        <div class="calc" id="aus-calc">–</div>
+        <div class="actions">
+          <button type="submit" class="primary" id="aus-save">Ausgabe speichern</button>
+          <button type="button" id="aus-cancel" hidden>Abbrechen</button>
+        </div>
+      </form>
+      <h3>Erfasste Ausgaben</h3>
+      <div class="tablewrap">
+        <table id="tbl-aus">
+          <thead><tr><th>Datum</th><th>Lieferant</th><th>Kategorie</th><th>Brutto</th><th>Satz</th><th>Netto</th><th>Vorsteuer</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- DATEV & ABSCHLUSS -->
   <section id="tab-abschluss" class="panel" hidden>
     <div class="no-print">
-      <h2>Abschluss / Dokumente</h2>
+      <h2>DATEV &amp; Abschluss</h2>
+      <p class="lead">Für ELSTER, die EÜR und den Steuerberater. Tageseinnahmen, Ausgaben und Rechnungen (ohne stornierte) sind schon enthalten.</p>
       <div class="grid">
         <label>Dokument
           <select id="dok-art">
@@ -160,9 +340,7 @@
             <option value="euer">Einnahmenüberschussrechnung (EÜR)</option>
           </select>
         </label>
-        <label>Jahr
-          <select id="dok-jahr"></select>
-        </label>
+        <label>Jahr<select id="dok-jahr"></select></label>
         <label id="dok-zeitraum-wrap">Zeitraum
           <select id="dok-zeitraum">
             <optgroup label="Monat">
@@ -182,25 +360,15 @@
           <input type="text" inputmode="decimal" id="dok-gez" placeholder="0,00">
         </label>
       </div>
-
-      <h3>Einstellungen / Kopf des Dokuments</h3>
-      <div class="grid">
-        <label>Name / Firma (frei, wird nur lokal gespeichert)
-          <input type="text" id="set-firma" placeholder="optional">
-        </label>
-        <label>Steuernummer (wird nur lokal gespeichert)
-          <input type="text" id="set-stnr" placeholder="optional">
-        </label>
-        <label class="check">
-          <input type="checkbox" id="set-klein"> Kleinunternehmer (§ 19 UStG) – ohne Umsatzsteuer, EÜR mit Bruttobeträgen
-        </label>
-      </div>
+      <label class="check">
+        <input type="checkbox" id="set-klein"> Kleinunternehmer (§ 19 UStG) – ohne Umsatzsteuer, EÜR mit Bruttobeträgen
+      </label>
       <div class="actions">
         <button type="button" class="primary" id="btn-print">Als PDF drucken</button>
         <button type="button" id="btn-dok-csv">CSV dieses Dokuments</button>
       </div>
 
-      <h3>DATEV-Export</h3>
+      <h3>DATEV-Buchungsstapel</h3>
       <div class="grid">
         <label>Kontenrahmen
           <select id="dv-skr">
@@ -208,11 +376,26 @@
             <option value="04">SKR04</option>
           </select>
         </label>
-        <label>Beraternummer (vom Steuerberater)
-          <input type="text" inputmode="numeric" id="dv-berater" placeholder="leer lassen, falls unbekannt">
+        <label>Debitor für Rechnungen
+          <select id="dv-debitor">
+            <option value="kunde">Kundennummer (z. B. 20050)</option>
+            <option value="basis">10000 + Kundennummer</option>
+          </select>
         </label>
-        <label>Mandantennummer (vom Steuerberater)
-          <input type="text" inputmode="numeric" id="dv-mandant" placeholder="leer lassen, falls unbekannt">
+        <label id="dv-basis-wrap">Start der Debitoren
+          <input id="dv-basis" inputmode="numeric" value="10000">
+        </label>
+        <label>Datei-Format
+          <select id="dv-encoding">
+            <option value="cp1252">Windows-1252 (für DATEV)</option>
+            <option value="utf8">UTF-8</option>
+          </select>
+        </label>
+        <label>Beraternummer
+          <input type="text" inputmode="numeric" id="dv-berater" placeholder="vom Steuerberater">
+        </label>
+        <label>Mandantennummer
+          <input type="text" inputmode="numeric" id="dv-mandant" placeholder="vom Steuerberater">
         </label>
         <label>Gegenkonto für Ausgaben
           <select id="dv-ausgegen">
@@ -222,24 +405,150 @@
         </label>
       </div>
       <details class="konten">
-        <summary>Konten-Zuordnung bearbeiten</summary>
+        <summary>Konten anpassen</summary>
         <div class="grid" id="dv-konten"></div>
         <div class="actions"><button type="button" id="dv-reset">Standardkonten wiederherstellen</button></div>
       </details>
       <div class="actions">
-        <button type="button" class="primary" id="btn-datev">DATEV-Export (Buchungsstapel)</button>
+        <button type="button" class="primary" id="btn-datev">DATEV-Datei für den Zeitraum</button>
       </div>
-      <p class="hint">Exportiert den oben gewählten Zeitraum (Monat, Quartal oder Jahr) als DATEV-Datei im Format EXTF (Buchungsstapel, Windows-1252). <b>Vor dem ersten Import sollte der Steuerberater die Konten bestätigen</b> und Berater- und Mandantennummer eintragen. Bar und Karte werden anteilig auf 7 % und 19 % verteilt, weil der Z-Bon Zahlungsart und Steuersatz nicht getrennt ausweist. Die Datei nicht in Excel speichern, sonst kann die Kopfzeile beschädigt werden.</p>
-      <p class="msg" id="dv-msg"></p>
-    </div>
+      <p class="hint">Eine Zeile für Waren 7 % und eine für Pfand 19 %, jeweils mit dem Bruttobetrag auf Automatikkonten. Kasse und Ausgaben kommen dazu. Die Datei nicht in Excel speichern, sonst kann die Kopfzeile leiden. Konten bitte einmal mit dem Steuerberater gegenlesen.</p>
+      <p class="msg" id="dv-msg" role="status"></p>
 
+      <h3>Einfache Tabelle (Excel)</h3>
+      <label class="inline">Monat <input type="month" id="csv-monat"></label>
+      <div class="actions">
+        <button type="button" id="btn-csv">CSV für den Monat</button>
+      </div>
+      <p class="hint">Semikolon und Dezimalkomma, öffnet sich in deutschem Excel. Enthält Kasse, Ausgaben und Rechnungen.</p>
+    </div>
     <div id="dokument" class="dokument"></div>
   </section>
 
+  <!-- STAMMDATEN -->
+  <section id="tab-stammdaten" class="panel" hidden>
+    <h2>Stammdaten</h2>
+    <p class="lead">Betrieb, Kunden und Artikel. Alles wird auf diesem Gerät gespeichert und steckt in der Datensicherung.</p>
+    <p class="msg" id="stamm-msg" role="status"></p>
+
+    <h3>Betrieb</h3>
+    <div class="grid">
+      <label>Name / Firma<input id="bet-name" autocomplete="organization"></label>
+      <label>Straße<input id="bet-strasse" autocomplete="street-address"></label>
+      <label>PLZ<input id="bet-plz" inputmode="numeric" autocomplete="postal-code"></label>
+      <label>Ort<input id="bet-ort" autocomplete="address-level2"></label>
+      <label>Telefon<input id="bet-tel" autocomplete="tel"></label>
+      <label>Fax<input id="bet-fax"></label>
+      <label>Zusatz<input id="bet-zusatz" placeholder="QS Ware"></label>
+      <label>Steuernummer<input id="bet-stnr" autocomplete="off"></label>
+      <label>QS-ID<input id="bet-qsid" autocomplete="off"></label>
+      <label>Bank<input id="bet-bank"></label>
+      <label>IBAN<input id="bet-iban" autocomplete="off"></label>
+      <label>BIC<input id="bet-bic" autocomplete="off"></label>
+    </div>
+    <label>Fußzeile auf der Rechnung
+      <textarea id="bet-fuss" rows="2"></textarea>
+    </label>
+    <div class="grid">
+      <label>Nächste Rechnungsnummer
+        <input id="set-nextnr" inputmode="numeric">
+      </label>
+      <label class="check">
+        <input type="checkbox" id="set-liste"> Neue Rechnung mit der ganzen Artikelliste beginnen
+      </label>
+    </div>
+    <p class="hint" id="nextnr-hint"></p>
+    <div class="actions">
+      <button type="button" id="btn-betrieb-standard">Brückner-Angaben einsetzen</button>
+    </div>
+
+    <h3>Kunden</h3>
+    <form id="form-kunde" autocomplete="off">
+      <input type="hidden" id="ku-id">
+      <div class="grid">
+        <label>Kundennummer<input id="ku-nr" inputmode="numeric" placeholder="20050"></label>
+        <label>Name<input id="ku-name" required></label>
+        <label>Straße<input id="ku-strasse"></label>
+        <label>PLZ<input id="ku-plz" inputmode="numeric"></label>
+        <label>Ort<input id="ku-ort"></label>
+        <label>Zahlungsziel<input id="ku-ziel" list="ziele" placeholder="z. B. 14 Tage oder Einzug"></label>
+        <label>Notiz<input id="ku-notiz" placeholder="optional"></label>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary" id="ku-save">Kunde speichern</button>
+        <button type="button" id="ku-neu">Felder leeren</button>
+      </div>
+    </form>
+    <label>Suche<input id="ku-suche" type="search" placeholder="Name, Nummer, Ort"></label>
+    <div class="tablewrap">
+      <table id="tbl-kunden">
+        <thead><tr><th>Nr.</th><th class="txt">Name</th><th class="txt">Ort</th><th class="txt">Zahlungsziel</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <h3>Artikel</h3>
+    <form id="form-artikel" autocomplete="off">
+      <input type="hidden" id="ar-id">
+      <div class="grid">
+        <label>Verp.-Code<input id="ar-code" placeholder="K154"></label>
+        <label>Bezeichnung<input id="ar-name" required></label>
+        <label>Einheit / kg<input id="ar-einheit" inputmode="decimal" placeholder="1"></label>
+        <label>Preis €<input id="ar-preis" inputmode="decimal" placeholder="0,00"></label>
+        <label>Umsatzsteuer
+          <select id="ar-satz"><option value="7">7 %</option><option value="19">19 %</option></select>
+        </label>
+        <label>Art
+          <select id="ar-kat">
+            <option value="Ware">Ware</option>
+            <option value="Leergut">Leergut / Pfand</option>
+            <option value="Sonstiges">Sonstiges</option>
+          </select>
+        </label>
+      </div>
+      <p class="hint">Bei Ware ist die Einheit die Menge je Verpackung, zum Beispiel 12 bei Kopfsalat. Beim Pfand reicht 1.</p>
+      <div class="actions">
+        <button type="submit" class="primary" id="ar-save">Artikel speichern</button>
+        <button type="button" id="ar-neu">Felder leeren</button>
+        <button type="button" id="btn-artikel-standard">Fehlende Standardartikel ergänzen</button>
+      </div>
+    </form>
+    <label>Suche<input id="ar-suche" type="search" placeholder="Name oder Code"></label>
+    <div class="tablewrap">
+      <table id="tbl-artikel">
+        <thead><tr><th>Code</th><th class="txt">Bezeichnung</th><th>Einheit</th><th>Preis</th><th>USt</th><th>Art</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <h3>Datensicherung</h3>
+    <p class="hint">Die Datei enthält Kasse, Ausgaben, Rechnungen, Kunden, Artikel und alle Einstellungen. So geht der Katalog nicht verloren.</p>
+    <div class="actions">
+      <button type="button" class="primary" id="btn-backup">Sicherung speichern (JSON)</button>
+      <label class="filebtn">Sicherung laden<input type="file" id="file-import" accept="application/json,.json" hidden></label>
+    </div>
+    <div class="actions">
+      <button type="button" id="btn-beispiel">Beispieldaten für den Monat laden</button>
+      <button type="button" class="danger" id="btn-clear">Buchungen löschen</button>
+    </div>
+    <p class="hint">Beispieldaten sind frei erfunden. „Buchungen löschen“ entfernt Kasse, Ausgaben und Rechnungen. Kunden, Artikel und Betrieb bleiben.</p>
+    <p class="msg" id="export-msg" role="status"></p>
+  </section>
+</main>
+
+<datalist id="ziele">
+  <option value="sofort"></option>
+  <option value="7 Tage"></option>
+  <option value="14 Tage"></option>
+  <option value="30 Tage"></option>
+  <option value="Einzug gemäß Vereinbarung"></option>
+</datalist>
+
 <footer>
-  Hilfswerkzeug – ersetzt keine Steuerberatung, kein TSE-Kassensystem und keine GoBD-konforme Buchhaltung.
+  Hilfswerkzeug für den Hofladen und den Großhandel. Ersetzt keine Steuerberatung und keine GoBD-Software. Zahlen und Konten vor dem DATEV-Import prüfen. Alle Daten bleiben auf diesem Gerät.
 </footer>
 
+<script src="./logic.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>
