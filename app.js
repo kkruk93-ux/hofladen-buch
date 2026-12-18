@@ -6,9 +6,9 @@
     parseNum, einCalc, ausCalc, monthSummary, toCSV, beispielDaten, validData,
     periodInfo, ustva, euer, ustvaCSV, euerCSV, datevKonten, datevEXTF, datevFromRechnungen,
     toCp1252, deDate, inMonth, pad2, DATEV_KONTEN_LABELS, DOK_FUSS,
-    parseInvoiceText, SAMPLE_INVOICE_TEXT, lineAmount, invoiceTotals, pruefeRechnung,
+    parseInvoiceText, lineAmount, invoiceTotals, pruefeRechnung,
     normalizeData, naechsteNummer, istDoppelteNummer, itemsToLines, leereRechnung,
-    rechnungWerte, defaultBetrieb, defaultArtikel, defaultKunden
+    rechnungWerte, defaultBetrieb, defaultArtikel
   } = L;
 
   const KEY = 'hofladen-buch-v1';
@@ -459,7 +459,7 @@
     const b = betrieb();
     BET_FELDER.forEach(k => { const el = $('bet-' + k); if (el) el.value = b[k] || ''; });
     $('set-klein').checked = !!settings().klein;
-    $('set-nextnr').value = settings().nextNr || 42965;
+    $('set-nextnr').value = settings().nextNr || 1;
     $('set-liste').checked = settings().listeAutomatisch !== false;
     nextHinweis();
     $('brand-sub').textContent = (b.name || 'Hofladen') + ' · alles bleibt auf diesem Gerät';
@@ -480,7 +480,7 @@
   });
   $('set-nextnr').addEventListener('change', () => {
     const n = parseInt($('set-nextnr').value, 10);
-    if (!n || n < 1) { alert('Bitte eine Zahl größer als 0.'); $('set-nextnr').value = settings().nextNr || 42965; return; }
+    if (!n || n < 1) { alert('Bitte eine Zahl größer als 0.'); $('set-nextnr').value = settings().nextNr || 1; return; }
     settings().nextNr = n; save(); nextHinweis(); stammMsg('Nächste Nummer: ' + naechsteNummer(data) + '.');
   });
   $('set-liste').addEventListener('change', () => { settings().listeAutomatisch = $('set-liste').checked; save(); });
@@ -623,12 +623,8 @@
         data.artikel.push(Object.assign({}, a, { id: uid() })); n++;
       }
     });
-    let kn = 0;
-    defaultKunden().forEach(k => {
-      if (!data.kunden.some(x => x.nr === k.nr && x.name === k.name)) { data.kunden.push(Object.assign({}, k, { id: uid() })); kn++; }
-    });
-    save(); renderArtikel(); renderKunden(); if (editor) { fillArtikelSelect(); fillKundenSelect(); }
-    stammMsg((n ? n + ' Artikel ergänzt. ' : 'Alle Standardartikel sind schon da. ') + (kn ? kn + ' Standardkunde ergänzt.' : ''));
+    save(); renderArtikel(); if (editor) fillArtikelSelect();
+    stammMsg(n ? n + ' Artikel ergänzt.' : 'Alle Standardartikel sind schon da.');
   });
 
   // ---------- Rechnungen ----------
@@ -1237,12 +1233,6 @@
   $('drop').addEventListener('drop', e => {
     const files = [...(e.dataTransfer && e.dataTransfer.files || [])];
     if (files.length) aufnehmen(files);
-  });
-  $('btn-beispiel-pdf').addEventListener('click', () => {
-    const rec = parseInvoiceText(SAMPLE_INVOICE_TEXT);
-    pdfBatch = [{ id: uid(), dateiname: 'Beispiel-Rechnung-42964.pdf', rechnung: rec, beispiel: true }];
-    $('pdf-status').textContent = 'Beispielrechnung 42964 ist geprüft. Sie können die DATEV-Datei laden, ohne etwas zu speichern.';
-    renderPdfReview();
   });
   function uebernehmeKarten(karten) {
     let n = 0, uebersprungen = 0, kundenNeu = 0;

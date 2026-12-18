@@ -759,12 +759,12 @@
     'Mühlweg 89 90427 Nürnberg Tel. 0911/328904 Fax 0911/327560',
     'QS Ware Steuer-Nr. 238/191/03682',
     'QS-ID:4031735319736',
-    'Will Gemüsegroßhandel GmbH',
-    'Heider Weg 33',
-    '97320 Albertshofen',
+    'Muster Großhandel GmbH',
+    'Musterweg 12',
+    '12345 Musterstadt',
     'Rechnung',
     'Nummer Kunde Datum',
-    '42964 20050 07.12.2026',
+    '10001 10001 07.12.2026',
     'Menge Verp. Bezeichnung Einheit/kg E-preis Betrag',
     '0 K154 Minigurken 5 2,00 € -',
     '144 K246 Kopfsalat TH 12 0,70 € 1.209,60 €',
@@ -847,16 +847,7 @@
   }
 
   function defaultKunden() {
-    return [{
-      id: 'kunde-will',
-      nr: '20050',
-      name: 'Will Gemüsegroßhandel GmbH',
-      strasse: 'Heider Weg 33',
-      plz: '97320',
-      ort: 'Albertshofen',
-      zahlungsziel: 'Einzug gemäß Vereinbarung',
-      notiz: ''
-    }];
+    return [];
   }
 
   function defaultArtikel() {
@@ -885,7 +876,7 @@
       einnahmen: Array.isArray(o.einnahmen) ? o.einnahmen : [],
       ausgaben: Array.isArray(o.ausgaben) ? o.ausgaben : [],
       rechnungen: Array.isArray(o.rechnungen) ? o.rechnungen : [],
-      kunden: Array.isArray(o.kunden) ? o.kunden : defaultKunden(),
+      kunden: (Array.isArray(o.kunden) ? o.kunden : defaultKunden()).filter(k => !k || k.id !== 'kunde-will'),
       artikel: Array.isArray(o.artikel) ? o.artikel : defaultArtikel(),
       settings: (o.settings && typeof o.settings === 'object') ? o.settings : {}
     };
@@ -911,7 +902,7 @@
     }
     if (st.firma == null) st.firma = st.betrieb.name || '';
     if (st.stnr == null) st.stnr = st.betrieb.stnr || '';
-    if (st.nextNr == null || st.nextNr === '') st.nextNr = 42965;
+    if (st.nextNr == null || st.nextNr === '') st.nextNr = 1;
     if (st.listeAutomatisch == null) st.listeAutomatisch = true;
     return d;
   }
@@ -924,7 +915,7 @@
       const n = parseInt(String(r && r.nummer || '').replace(/\D/g, ''), 10);
       if (n > max) max = n;
     });
-    const base = isFinite(configured) && configured > 0 ? configured : 42965;
+    const base = isFinite(configured) && configured > 0 ? configured : 1;
     return String(Math.max(base, max + 1));
   }
 
